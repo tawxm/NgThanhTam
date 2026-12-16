@@ -1,0 +1,527 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
+
+local LocalPlayer = Players.LocalPlayer
+local Library = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+
+local Window = Library:CreateWindow({
+	Title = "Blox Fruits Sea 1 Hub",
+	SubTitle = "Direct Tool Hit | Compact UI",
+	TabWidth = 110,
+	Size = UDim2.fromOffset(430, 300),
+	Acrylic = false,
+	Theme = "Dark",
+	MinimizeKey = Enum.KeyCode.RightControl
+})
+
+local Tabs = {
+	Main = Window:AddTab({ Title = "Main", Icon = "home" }),
+	Weapons = Window:AddTab({ Title = "Vũ khí", Icon = "sword" })
+}
+
+local Options = Library.Options
+
+local Sea1QuestList = {
+	{ MinLevel = 1,   MaxLevel = 9,    QuestName = "BanditQuest1",   QuestLevel = 1, MobName = "Bandit",              BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(1059, 16, 1549) },
+	{ MinLevel = 10,  MaxLevel = 14,   QuestName = "JungleQuest",    QuestLevel = 1, MobName = "Monkey",              BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-1598, 37, 153) },
+	{ MinLevel = 15,  MaxLevel = 29,   QuestName = "JungleQuest",    QuestLevel = 2, MobName = "Gorilla",             BossQuestName = "JungleQuest",   BossQuestLevel = 3,   BossName = "Bobby",            NPC_CFrame = CFrame.new(-1598, 37, 153) },
+	{ MinLevel = 30,  MaxLevel = 39,   QuestName = "BuggyQuest1",    QuestLevel = 1, MobName = "Pirate",              BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-1141, 5, 3831) },
+	{ MinLevel = 40,  MaxLevel = 59,   QuestName = "BuggyQuest1",    QuestLevel = 2, MobName = "Brute",               BossQuestName = "BuggyQuest1",   BossQuestLevel = 3,   BossName = "Buggy",            NPC_CFrame = CFrame.new(-1141, 5, 3831) },
+	{ MinLevel = 60,  MaxLevel = 74,   QuestName = "DesertQuest",    QuestLevel = 1, MobName = "Desert Bandit",       BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(894, 6, 4390) },
+	{ MinLevel = 75,  MaxLevel = 89,   QuestName = "DesertQuest",    QuestLevel = 2, MobName = "Desert Officer",      BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(894, 6, 4390) },
+	{ MinLevel = 90,  MaxLevel = 99,   QuestName = "SnowQuest",      QuestLevel = 1, MobName = "Snow Bandit",         BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(1389, 88, -1298) },
+	{ MinLevel = 100, MaxLevel = 119,  QuestName = "SnowQuest",      QuestLevel = 2, MobName = "Snowman",             BossQuestName = "SnowQuest",     BossQuestLevel = 3,   BossName = "Yeti",             NPC_CFrame = CFrame.new(1389, 88, -1298) },
+	{ MinLevel = 120, MaxLevel = 149,  QuestName = "MarineQuest2",   QuestLevel = 1, MobName = "Chief Petty Officer", BossQuestName = "MarineQuest2",  BossQuestLevel = 2,   BossName = "Vice Admiral",     NPC_CFrame = CFrame.new(-5035, 29, 4326) },
+	{ MinLevel = 150, MaxLevel = 174,  QuestName = "SkyQuest",       QuestLevel = 1, MobName = "Sky Bandit",          BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-4840, 718, -2623) },
+	{ MinLevel = 175, MaxLevel = 199,  QuestName = "SkyQuest",       QuestLevel = 2, MobName = "Dark Master",         BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-4840, 718, -2623) },
+	{ MinLevel = 200, MaxLevel = 219,  QuestName = "PrisonerQuest",  QuestLevel = 1, MobName = "Prisoner",            BossQuestName = "ImpelQuest",    BossQuestLevel = 1,   BossName = "Warden",           NPC_CFrame = CFrame.new(4854, 6, 738) },
+	{ MinLevel = 220, MaxLevel = 249,  QuestName = "PrisonerQuest",  QuestLevel = 2, MobName = "Dangerous Prisoner",  BossQuestName = "ImpelQuest",    BossQuestLevel = 2,   BossName = "Chief Warden",     NPC_CFrame = CFrame.new(4854, 6, 738) },
+	{ MinLevel = 250, MaxLevel = 274,  QuestName = "ColosseumQuest", QuestLevel = 1, MobName = "Toga Warrior",        BossQuestName = "ImpelQuest",    BossQuestLevel = 3,   BossName = "Swan",             NPC_CFrame = CFrame.new(-1576, 8, -2983) },
+	{ MinLevel = 275, MaxLevel = 299,  QuestName = "ColosseumQuest", QuestLevel = 2, MobName = "Gladiator",           BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-1576, 8, -2983) },
+	{ MinLevel = 300, MaxLevel = 324,  QuestName = "MagmaQuest",     QuestLevel = 1, MobName = "Military Soldier",    BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-5314, 13, 8515) },
+	{ MinLevel = 325, MaxLevel = 374,  QuestName = "MagmaQuest",     QuestLevel = 2, MobName = "Military Spy",        BossQuestName = "MagmaQuest",    BossQuestLevel = 3,   BossName = "Magma Admiral",    NPC_CFrame = CFrame.new(-5314, 13, 8515) },
+	{ MinLevel = 375, MaxLevel = 399,  QuestName = "FishmanQuest",   QuestLevel = 1, MobName = "Fishman Warrior",     BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(61122, 19, 1569) },
+	{ MinLevel = 400, MaxLevel = 449,  QuestName = "FishmanQuest",   QuestLevel = 2, MobName = "Fishman Commando",    BossQuestName = "FishmanQuest",  BossQuestLevel = 3,   BossName = "Fishman Lord",     NPC_CFrame = CFrame.new(61122, 19, 1569) },
+	{ MinLevel = 450, MaxLevel = 474,  QuestName = "SkyExp1Quest",   QuestLevel = 1, MobName = "God's Guard",         BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-4721, 846, -1953) },
+	{ MinLevel = 475, MaxLevel = 524,  QuestName = "SkyExp1Quest",   QuestLevel = 2, MobName = "Shanda",              BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-4721, 846, -1953) },
+	{ MinLevel = 525, MaxLevel = 549,  QuestName = "SkyExp2Quest",   QuestLevel = 1, MobName = "Royal Squad",         BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(-7906, 5636, -1412) },
+	{ MinLevel = 550, MaxLevel = 624,  QuestName = "SkyExp2Quest",   QuestLevel = 2, MobName = "Royal Soldier",       BossQuestName = "SkyExp2Quest",  BossQuestLevel = 3,   BossName = "Thunder God",      NPC_CFrame = CFrame.new(-7906, 5636, -1412) },
+	{ MinLevel = 625, MaxLevel = 649,  QuestName = "FountainQuest",  QuestLevel = 1, MobName = "Galley Pirate",       BossQuestName = nil,             BossQuestLevel = nil, BossName = nil,              NPC_CFrame = CFrame.new(5258, 39, 4050) },
+	{ MinLevel = 650, MaxLevel = 9999, QuestName = "FountainQuest",  QuestLevel = 2, MobName = "Galley Captain",      BossQuestName = "FountainQuest", BossQuestLevel = 3,   BossName = "Cyborg",           NPC_CFrame = CFrame.new(5258, 39, 4050) }
+}
+
+local AutoFarmEnabled = false
+local AutoChestEnabled = false
+local SelectWeaponEnabled = false
+local SelectedWeaponName = nil
+local RemainingChestsCount = 0
+local ScanRadius = 1200
+
+local CurrentQuestStatusText = "Chưa có NV"
+local CurrentLockedMobRoot = nil
+
+local StatusParagraph = Tabs.Main:AddParagraph({
+	Title = "Status",
+	Content = "Trạng thái: Chờ | Lv: ?\nRương còn lại: 0\nNV: Chưa có NV"
+})
+
+local function GetVisibleUILevel()
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
+	if not gui then return nil end
+
+	local mainGui = gui:FindFirstChild("Main")
+	local levelLabel = mainGui and mainGui:FindFirstChild("Level")
+	if levelLabel and levelLabel:IsA("TextLabel") then
+		local num = string.match(levelLabel.Text, "(%d+)")
+		if num and tonumber(num) then
+			return tonumber(num)
+		end
+	end
+
+	for _, desc in ipairs(gui:GetDescendants()) do
+		if desc:IsA("TextLabel") and desc.Visible then
+			local num = string.match(desc.Text, "^%s*[Ll][ve][ve]?[l]?%.?%s*(%d+)%s*$")
+			if num and tonumber(num) then
+				return tonumber(num)
+			end
+		end
+	end
+
+	return nil
+end
+
+local function GetSea1QuestByLevel(lv)
+	if not lv or lv < 1 then return nil end
+	for _, entry in ipairs(Sea1QuestList) do
+		if lv >= entry.MinLevel and lv <= entry.MaxLevel then
+			return entry
+		end
+	end
+	if lv > Sea1QuestList[#Sea1QuestList].MaxLevel then
+		return Sea1QuestList[#Sea1QuestList]
+	end
+	return Sea1QuestList[1]
+end
+
+local function GetAvailableChests()
+	local chests = {}
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") and string.find(obj.Name, "Chest") and obj:FindFirstChild("TouchInterest") then
+			table.insert(chests, obj)
+		end
+	end
+	RemainingChestsCount = #chests
+	return chests
+end
+
+local function UpdateStatus(actionText, lvText, questText)
+	local currentLv = lvText or GetVisibleUILevel() or "?"
+	if questText then
+		CurrentQuestStatusText = questText
+	end
+	StatusParagraph:SetDesc(string.format(
+		"%s | Lv: %s\nRương còn lại: %d\nNV: %s",
+		actionText,
+		tostring(currentLv),
+		RemainingChestsCount,
+		CurrentQuestStatusText
+	))
+end
+
+local FarmToggle = Tabs.Main:AddToggle("AutoFarmToggle", {
+	Title = "Auto Farm Sea 1",
+	Description = "Check NV, tele NPC nhận NV, úp mặt đánh trực tiếp bằng Tool:Activate()",
+	Default = false
+})
+
+local ChestToggle = Tabs.Main:AddToggle("AutoChestToggle", {
+	Title = "Auto Chest (Gián tiếp)",
+	Description = "Đếm rương còn lại, lụm gián tiếp tới khi về 0",
+	Default = false
+})
+
+local InventoryParagraph = Tabs.Weapons:AddParagraph({
+	Title = "Kho vũ khí",
+	Content = "Fruit: -\nMelee: -\nSword: -"
+})
+
+local WeaponDropdown = Tabs.Weapons:AddDropdown("WeaponDropdown", {
+	Title = "Chọn vũ khí",
+	Values = { "Chưa có" },
+	Multi = false,
+	Default = 1
+})
+
+local SelectWeaponToggle = Tabs.Weapons:AddToggle("SelectWeaponToggle", {
+	Title = "Select Weapon",
+	Default = false
+})
+
+local function ReadQuestProgress()
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
+	local mainGui = gui and gui:FindFirstChild("Main")
+	local questFrame = mainGui and mainGui:FindFirstChild("Quest")
+	if not questFrame or not questFrame.Visible then
+		return nil
+	end
+
+	local rawLines = {}
+	local progressRatio = nil
+
+	for _, desc in ipairs(questFrame:GetDescendants()) do
+		if desc:IsA("TextLabel") and desc.Visible and desc.Text ~= "" then
+			table.insert(rawLines, desc.Text)
+			local cur, total = string.match(desc.Text, "(%d+)%s*/%s*(%d+)")
+			if cur and total then
+				progressRatio = string.format("%s/%s", cur, total)
+			end
+		end
+	end
+
+	return {
+		HasQuest = true,
+		Progress = progressRatio,
+		FullText = #rawLines > 0 and table.concat(rawLines, " | ") or "Đang làm NV"
+	}
+end
+
+local function FindSpawnedEnemyByName(centerPos, radius, enemyName)
+	if not enemyName then return nil end
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not enemies then return nil end
+
+	local bestMob = nil
+	local shortestDist = math.huge
+
+	for _, mob in ipairs(enemies:GetChildren()) do
+		if mob:IsA("Model") and mob.Name == enemyName then
+			local hum = mob:FindFirstChildOfClass("Humanoid")
+			local root = mob:FindFirstChild("HumanoidRootPart")
+			if hum and hum.Health > 0 and root then
+				local dist = (root.Position - centerPos).Magnitude
+				if dist <= radius and dist < shortestDist then
+					shortestDist = dist
+					bestMob = mob
+				end
+			end
+		end
+	end
+
+	return bestMob
+end
+
+local function ResolveCurrentTarget(entry, centerPos)
+	if entry.BossName and entry.BossQuestName and entry.BossQuestLevel then
+		local spawnedBoss = FindSpawnedEnemyByName(centerPos, ScanRadius, entry.BossName)
+		if spawnedBoss then
+			return {
+				IsBoss = true,
+				EnemyName = entry.BossName,
+				QuestName = entry.BossQuestName,
+				QuestLevel = entry.BossQuestLevel,
+				MobModel = spawnedBoss
+			}
+		end
+	end
+
+	local spawnedMob = FindSpawnedEnemyByName(centerPos, ScanRadius, entry.MobName)
+	return {
+		IsBoss = false,
+		EnemyName = entry.MobName,
+		QuestName = entry.QuestName,
+		QuestLevel = entry.QuestLevel,
+		MobModel = spawnedMob
+	}
+end
+
+local function InvokeStartQuest(questName, questLevel)
+	if not questName or not questLevel then return end
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local questRemote = remotes and remotes:FindFirstChild("QuestRequest")
+	if questRemote then
+		local args = {
+			"StartQuest",
+			{
+				Number = questLevel,
+				Table = questName
+			}
+		}
+		pcall(function()
+			questRemote:InvokeServer(unpack(args))
+		end)
+	end
+end
+
+local function ClassifyTool(tool)
+	if not tool or not tool:IsA("Tool") then return nil end
+	local tip = string.lower(tostring(tool.ToolTip or ""))
+	local nameLower = string.lower(tool.Name)
+
+	if string.find(tip, "fruit") or string.find(nameLower, "fruit") then
+		return "Fruit"
+	elseif string.find(tip, "sword") or string.find(nameLower, "sword") or string.find(nameLower, "katana") or string.find(nameLower, "blade") then
+		return "Sword"
+	end
+	return "Melee"
+end
+
+local function ScanPlayerWeapons()
+	local fruits, melees, swords, allNames = {}, {}, {}, {}
+	local seen = {}
+
+	for _, container in ipairs({ LocalPlayer:FindFirstChild("Backpack"), LocalPlayer.Character }) do
+		if container then
+			for _, item in ipairs(container:GetChildren()) do
+				if item:IsA("Tool") then
+					local cat = ClassifyTool(item)
+					if cat == "Fruit" then
+						table.insert(fruits, item.Name)
+					elseif cat == "Sword" then
+						table.insert(swords, item.Name)
+					else
+						table.insert(melees, item.Name)
+					end
+					if not seen[item.Name] then
+						seen[item.Name] = true
+						table.insert(allNames, item.Name)
+					end
+				end
+			end
+		end
+	end
+
+	InventoryParagraph:SetDesc(string.format(
+		"Fruit: %s\nMelee: %s\nSword: %s",
+		#fruits > 0 and table.concat(fruits, ", ") or "-",
+		#melees > 0 and table.concat(melees, ", ") or "-",
+		#swords > 0 and table.concat(swords, ", ") or "-"
+	))
+
+	if #allNames > 0 then
+		WeaponDropdown:SetValues(allNames)
+		if not SelectedWeaponName or not seen[SelectedWeaponName] then
+			SelectedWeaponName = allNames[1]
+			WeaponDropdown:SetValue(SelectedWeaponName)
+		end
+	else
+		WeaponDropdown:SetValues({ "Chưa có" })
+	end
+end
+
+local function EquipWeaponByName(name)
+	if not name then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	if not char or not hum or not backpack then return end
+
+	local equipped = char:FindFirstChildOfClass("Tool")
+	if equipped and equipped.Name == name then return end
+
+	local tool = backpack:FindFirstChild(name)
+	if tool and tool:IsA("Tool") then
+		hum:EquipTool(tool)
+	end
+end
+
+local function ActivateEquippedWeapon(char)
+	if not char then return end
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool and tool:IsA("Tool") then
+		pcall(function()
+			tool.Enabled = true
+			tool:Activate()
+		end)
+	end
+	if VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(500, 500, 0, true, game, 1)
+			task.delay(0.02, function()
+				pcall(function()
+					VirtualInputManager:SendMouseButtonEvent(500, 500, 0, false, game, 1)
+				end)
+			end)
+		end)
+	end
+end
+
+Tabs.Weapons:AddButton({
+	Title = "Làm mới vũ khí",
+	Callback = function()
+		ScanPlayerWeapons()
+	end
+})
+
+WeaponDropdown:OnChanged(function(Value)
+	if Value and Value ~= "Chưa có" then
+		SelectedWeaponName = Value
+	end
+end)
+
+SelectWeaponToggle:OnChanged(function()
+	SelectWeaponEnabled = Options.SelectWeaponToggle.Value
+	if SelectWeaponEnabled then
+		ScanPlayerWeapons()
+	end
+end)
+
+FarmToggle:OnChanged(function()
+	AutoFarmEnabled = Options.AutoFarmToggle.Value
+	if not AutoFarmEnabled then
+		CurrentLockedMobRoot = nil
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.AutoRotate = true
+		end
+		UpdateStatus("Tắt Farm")
+	else
+		UpdateStatus("Check NV...")
+	end
+end)
+
+ChestToggle:OnChanged(function()
+	AutoChestEnabled = Options.AutoChestToggle.Value
+	if AutoChestEnabled then
+		GetAvailableChests()
+		UpdateStatus("Đang lụm rương")
+	else
+		UpdateStatus("Tắt Chest")
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	if not AutoFarmEnabled then return end
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.Health <= 0 then return end
+
+	local mobRoot = CurrentLockedMobRoot
+	if mobRoot and mobRoot.Parent and mobRoot.Parent:FindFirstChildOfClass("Humanoid") then
+		local mHum = mobRoot.Parent:FindFirstChildOfClass("Humanoid")
+		if mHum.Health > 0 then
+			hum.AutoRotate = false
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			local hoverPos = mobRoot.Position + Vector3.new(0, 5, 0)
+			root.CFrame = CFrame.new(hoverPos) * CFrame.Angles(math.rad(-90), 0, 0)
+		else
+			hum.AutoRotate = true
+			CurrentLockedMobRoot = nil
+		end
+	else
+		hum.AutoRotate = true
+	end
+end)
+
+task.spawn(function()
+	while task.wait(0.25) do
+		if AutoFarmEnabled and CurrentLockedMobRoot then
+			pcall(function()
+				ActivateEquippedWeapon(LocalPlayer.Character)
+			end)
+		end
+	end
+end)
+
+task.spawn(function()
+	while task.wait(0.25) do
+		if SelectWeaponEnabled and SelectedWeaponName then
+			pcall(function()
+				EquipWeaponByName(SelectedWeaponName)
+			end)
+		end
+	end
+end)
+
+task.spawn(function()
+	while task.wait(0.15) do
+		if AutoFarmEnabled then
+			pcall(function()
+				local char = LocalPlayer.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if not root or not hum or hum.Health <= 0 then return end
+
+				local lv = GetVisibleUILevel()
+				local entry = GetSea1QuestByLevel(lv)
+				if not entry or not lv then
+					UpdateStatus("Đang check Lv UI...", "?")
+					return
+				end
+
+				local targetInfo = ResolveCurrentTarget(entry, entry.NPC_CFrame.Position)
+				local questInfo = ReadQuestProgress()
+				local progText = (questInfo and questInfo.Progress) and (" [" .. questInfo.Progress .. "]") or ""
+				local questLabel = string.format("%s (#%d)%s -> %s%s",
+					targetInfo.QuestName,
+					targetInfo.QuestLevel,
+					progText,
+					targetInfo.IsBoss and "[BOSS] " or "",
+					targetInfo.EnemyName
+				)
+
+				local matchesQuest = questInfo and questInfo.HasQuest and string.find(questInfo.FullText, targetInfo.EnemyName, 1, true)
+
+				if matchesQuest then
+					local liveEnemy = FindSpawnedEnemyByName(root.Position, ScanRadius, targetInfo.EnemyName)
+					if liveEnemy and liveEnemy:FindFirstChild("HumanoidRootPart") then
+						CurrentLockedMobRoot = liveEnemy.HumanoidRootPart
+						UpdateStatus(targetInfo.IsBoss and "Đánh Boss" or "Đánh Quái", lv, questLabel)
+					else
+						CurrentLockedMobRoot = nil
+						local waitPos = entry.NPC_CFrame.Position + Vector3.new(0, 20, 0)
+						root.CFrame = CFrame.lookAt(waitPos, entry.NPC_CFrame.Position)
+						UpdateStatus("Chờ mục tiêu spawn", lv, questLabel)
+					end
+				else
+					CurrentLockedMobRoot = nil
+					local aboveNpc = entry.NPC_CFrame.Position + Vector3.new(0, 3, 0)
+					root.CFrame = CFrame.lookAt(aboveNpc, entry.NPC_CFrame.Position)
+					InvokeStartQuest(targetInfo.QuestName, targetInfo.QuestLevel)
+					UpdateStatus("Tele nhận NV", lv, questLabel)
+					task.wait(0.2)
+				end
+			end)
+		end
+	end
+end)
+
+task.spawn(function()
+	while task.wait(0.2) do
+		if AutoChestEnabled then
+			pcall(function()
+				local char = LocalPlayer.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if not root then return end
+
+				local chests = GetAvailableChests()
+				if #chests > 0 and firetouchinterest then
+					for _, chest in ipairs(chests) do
+						if chest and chest.Parent and chest:FindFirstChild("TouchInterest") then
+							firetouchinterest(root, chest, 0)
+							firetouchinterest(root, chest, 1)
+						end
+					end
+					GetAvailableChests()
+					if not AutoFarmEnabled then
+						UpdateStatus(RemainingChestsCount > 0 and "Đang lụm rương" or "Đã lụm hết rương")
+					end
+				else
+					RemainingChestsCount = 0
+					if not AutoFarmEnabled then
+						UpdateStatus("Đã lụm hết rương")
+					end
+				end
+			end)
+		end
+	end
+end)
+
+ScanPlayerWeapons()
+GetAvailableChests()
+UpdateStatus("Chờ")
+Window:SelectTab(1)
