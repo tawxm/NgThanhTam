@@ -19,7 +19,7 @@ if not LP then
 end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-print("[h4xah] v10.49 loading...")
+print("[tawxn (BETA)] v10.49 loading...")
 
 local M = {
 	alive = true,
@@ -111,13 +111,16 @@ local function httpGetSafe(url)
 	return nil
 end
 
+if _G.__TAWXN_UNINJECT then
+	pcall(_G.__TAWXN_UNINJECT)
+end
 if _G.__H4XAH_UNINJECT then
 	pcall(_G.__H4XAH_UNINJECT)
 end
 if _G.__BESTCLIENT_UNINJECT then
 	pcall(_G.__BESTCLIENT_UNINJECT)
 end
-_G.__H4XAHVersion = VERSION
+_G.__TAWXNVersion = VERSION
 
 do
 	local restore = executor("restorefunction")
@@ -132,14 +135,14 @@ do
 	for _, obj in pairs(workspace:GetDescendants()) do
 		if obj:IsA("Highlight") and (obj.Name:match("^ESP_") or obj.Name == "GunESP") then
 			pcall(function() obj:Destroy() end)
-		elseif obj:IsA("SelectionBox") and obj.Name == "h4xah_XRayEdge" then
+		elseif obj:IsA("SelectionBox") and obj.Name == "tawxn_XRayEdge" then
 			pcall(function() obj:Destroy() end)
 		end
 	end
 	for _, name in ipairs({
 		"BestClientMenu", "BestClientNotifs", "BestClientWatermark",
 		"BestClientAdmin", "BestClientESP", "AutomationMenu", "AutomationNotifs",
-		"BestClientWindToggle", "H4AXH_BgOverlay", "H4XAH_FPSBar", "H4XAH_Intro", "H4XAH_FallbackUI"
+		"BestClientWindToggle", "TAWXN_BgOverlay", "TAWXN_FPSBar", "TAWXN_Intro", "TAWXN_FallbackUI"
 	}) do
 		local old = PlayerGui:FindFirstChild(name)
 		if old then old:Destroy() end
@@ -166,7 +169,7 @@ M.Config = {
 }
 
 do
-	local FILE = "h4xah_v2.json"
+	local FILE = "tawxn_v2.json"
 	local writefile = executor("writefile")
 	local readfile = executor("readfile")
 	local isfile = executor("isfile")
@@ -301,7 +304,7 @@ do
 		anti_void = "Anti-Void",
 		hb_size = "Hitbox Size (1-20x)", remove_hb = "Remove hitboxes", diag = "Diagnostics (F9)",
 		autofarm = "Auto Farm Coins",
-		autofarm_all = "Auto Farm All",
+		autofarm_all = "Auto Farm All (beta)",
 		autofarm_all_desc = "Innocent: grab gun & farm coins | Sheriff: tween to Murderer & shoot | Murderer: auto kill all",
 		farm_tp_method = "Teleport method",
 		farm_tween_method = "Tween method",
@@ -360,9 +363,6 @@ local Runtime = {
 	coinWatchConns = {},
 	farmTween = nil,
 	farmTweenBusy = false,
-	farmTweenPart = nil,
-	farmVel = nil,
-	farmGyro = nil,
 	farmActiveTarget = nil,
 	farmActiveKind = nil,
 	farmMoveConn = nil,
@@ -408,7 +408,7 @@ local Runtime = {
 	fpsLastTime = os.clock(),
 	fpsConn = nil,
 	notify = function(title, content)
-		print(string.format("[h4xah] %s: %s", tostring(title or ""), tostring(content or "")))
+		print(string.format("[tawxn (BETA)] %s: %s", tostring(title or ""), tostring(content or "")))
 	end,
 }
 
@@ -840,7 +840,7 @@ local function setFpsUI(enabled)
 	if not enabled then return end
 
 	local gui = new("ScreenGui", {
-		Name = "H4XAH_FPSBar",
+		Name = "TAWXN_FPSBar",
 		ResetOnSpawn = false,
 		IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -1174,10 +1174,10 @@ local function updateESP()
 			local beam = Runtime.tracerData[plr]
 			if showTracers and myHrp and hrp and (role == "Murderer" or role == "Sheriff" or role == "Hero") then
 				if not beam then
-					local a0 = myHrp:FindFirstChild("h4xah_A0") or Instance.new("Attachment", myHrp)
-					a0.Name = "h4xah_A0"
-					local a1 = hrp:FindFirstChild("h4xah_A1") or Instance.new("Attachment", hrp)
-					a1.Name = "h4xah_A1"
+					local a0 = myHrp:FindFirstChild("tawxn_A0") or Instance.new("Attachment", myHrp)
+					a0.Name = "tawxn_A0"
+					local a1 = hrp:FindFirstChild("tawxn_A1") or Instance.new("Attachment", hrp)
+					a1.Name = "tawxn_A1"
 					beam = Instance.new("Beam")
 					beam.Name = "ESP_Tracer"
 					beam.Attachment0 = a0
@@ -1349,11 +1349,6 @@ local function setFarmNoclip(enabled)
 	end
 end
 
-local function cleanupFarmBodyMovers()
-	if Runtime.farmVel then pcall(function() Runtime.farmVel:Destroy() end) Runtime.farmVel = nil end
-	if Runtime.farmGyro then pcall(function() Runtime.farmGyro:Destroy() end) Runtime.farmGyro = nil end
-end
-
 local function stopFarmTween()
 	if Runtime.farmMoveConn then
 		Runtime.farmMoveConn:Disconnect()
@@ -1364,18 +1359,6 @@ local function stopFarmTween()
 		pcall(function() Runtime.farmTween:Cancel() end)
 		Runtime.farmTween = nil
 	end
-	cleanupFarmBodyMovers()
-	if Runtime.farmTweenPart and Runtime.farmTweenPart.Parent then
-		pcall(function() Runtime.farmTweenPart.Anchored = false end)
-	end
-	local char, hum = getChar()
-	if hum then
-		pcall(function()
-			hum.PlatformStand = false
-			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-		end)
-	end
-	Runtime.farmTweenPart = nil
 	Runtime.farmTweenBusy = false
 	Runtime.farmActiveTarget = nil
 	Runtime.farmActiveKind = nil
@@ -1693,7 +1676,6 @@ local function stepCombat()
 			grabGunDrop(hrp, gunDrop)
 			if (gunPos - hrp.Position).Magnitude <= 8 then
 				pcall(function()
-					hrp.AssemblyLinearVelocity = Vector3.zero
 					hrp.CFrame = CFrame.new(gunPos + Vector3.new(0, 1.5, 0))
 				end)
 			end
@@ -1736,33 +1718,11 @@ local function stepCombat()
 				local pick = pool[math.random(1, math.min(2, #pool))]
 				Runtime.lastEvade = os.clock()
 				pcall(function()
-					hrp.AssemblyLinearVelocity = Vector3.zero
-					hrp.AssemblyAngularVelocity = Vector3.zero
 					hrp.CFrame = pick.hrp.CFrame * CFrame.new(0, 0, -3) + Vector3.new(0, 1.5, 0)
 				end)
 				Runtime.notify("Evade", "TP -> " .. pick.plr.Name)
 			end
 		end
-	end
-end
-
-local function ensureFarmBodyMovers(hrp)
-	if not Runtime.farmVel or Runtime.farmVel.Parent ~= hrp then
-		cleanupFarmBodyMovers()
-		local bv = Instance.new("BodyVelocity")
-		bv.Name = "h4xah_FarmVel"
-		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-		bv.Velocity = Vector3.zero
-		bv.Parent = hrp
-		Runtime.farmVel = bv
-
-		local bg = Instance.new("BodyGyro")
-		bg.Name = "h4xah_FarmGyro"
-		bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
-		bg.P = 5000
-		bg.CFrame = hrp.CFrame
-		bg.Parent = hrp
-		Runtime.farmGyro = bg
 	end
 end
 
@@ -1773,23 +1733,8 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 	end
 	setFarmNoclip(true)
 
-	local char, hum = getChar()
-	pcall(function()
-		if hum then
-			hum.PlatformStand = true
-			hum:ChangeState(Enum.HumanoidStateType.Physics)
-		end
-		hrp.Anchored = false
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-	end)
-	ensureFarmBodyMovers(hrp)
-
-	-- Giữ nguyên cao độ gần mục tiêu để không bị ép bay vọt lên trước khi tween
-	local safeGoal = Vector3.new(goalPos.X, math.clamp(goalPos.Y, hrp.Position.Y - 6, goalPos.Y + 2), goalPos.Z)
-	if kind == "coin" then
-		safeGoal = Vector3.new(goalPos.X, goalPos.Y, goalPos.Z)
-	end
+	-- Không ép PlatformStand/Physics/BodyMover/Anchor để tránh anti-cheat phát hiện; chỉ tween CFrame mượt
+	local goalCf = CFrame.new(goalPos) * CFrame.Angles(0, select(2, hrp.CFrame:ToOrientation()), 0)
 
 	Runtime.farmTweenBusy = true
 	Runtime.farmActiveTarget = targetObj
@@ -1799,25 +1744,19 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 	end
 
 	local speed = math.clamp(M.getSlider("tween_speed", 58), 45, 70)
-	local dist = (safeGoal - hrp.Position).Magnitude
-	local duration = math.clamp(dist / speed, 0.04, 6)
+	local dist = (goalPos - hrp.Position).Magnitude
+	local duration = math.clamp(dist / speed, 0.05, 6)
 
 	local tw = TweenService:Create(
 		hrp,
-		TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
-		{ CFrame = CFrame.new(safeGoal) }
+		TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+		{ CFrame = goalCf }
 	)
 	Runtime.farmTween = tw
 
 	tw.Completed:Connect(function()
 		if Runtime.farmTween == tw then
 			Runtime.farmTween = nil
-		end
-		if hrp and hrp.Parent then
-			pcall(function()
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.AssemblyAngularVelocity = Vector3.zero
-			end)
 		end
 		if kind == "gun" and isInMatch() then
 			grabGunDrop(hrp, targetObj)
@@ -2001,7 +1940,7 @@ local function stepMovement()
 end
 
 local function printDiagnostics()
-	print("=== [h4xah v10.49 Diagnostics] ===")
+	print("=== [tawxn (BETA) v10.49 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
 	print("InMatch:", tostring(isInMatch()))
 	print("CoinContainer:", tostring(workspace:FindFirstChild("CoinContainer", true)))
@@ -2015,10 +1954,10 @@ local function attachWindWindowBackground(window)
 	pcall(function()
 		local root = window and (window.UIInstance or window.Root or window.Frame)
 		if not root then return end
-		local old = root:FindFirstChild("h4xah_WinBg")
+		local old = root:FindFirstChild("tawxn_WinBg")
 		if old then old:Destroy() end
 		local bgImg = new("ImageLabel", {
-			Name = "h4xah_WinBg",
+			Name = "tawxn_WinBg",
 			Size = UDim2.fromScale(1, 1),
 			Position = UDim2.fromScale(0, 0),
 			BackgroundTransparency = 1,
@@ -2047,7 +1986,7 @@ local function loadWindUI()
 					return lib
 				end
 			else
-				warn("[h4xah] loadstring err:", tostring(loadErr))
+				warn("[tawxn (BETA)] loadstring err:", tostring(loadErr))
 			end
 		end
 	end
@@ -2072,7 +2011,7 @@ end
 
 local function buildFallbackUI()
 	local gui = new("ScreenGui", {
-		Name = "H4XAH_FallbackUI",
+		Name = "TAWXN_FallbackUI",
 		ResetOnSpawn = false,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	}, getGuiParent())
@@ -2094,7 +2033,7 @@ local function buildFallbackUI()
 		Font = Enum.Font.Cartoon,
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(180, 155, 255),
-		Text = "h4xah v10.49 (Fallback)",
+		Text = "tawxn (BETA) (Fallback)",
 	}, frame)
 
 	local y = 40
@@ -2137,7 +2076,7 @@ end
 local function buildWindUI()
 	local WindUI = loadWindUI()
 	if not WindUI then
-		warn("[h4xah] WindUI load failed -> opening fallback UI")
+		warn("[tawxn (BETA)] WindUI load failed -> opening fallback UI")
 		destroyWindUI()
 		buildFallbackUI()
 		return
@@ -2147,10 +2086,10 @@ local function buildWindUI()
 
 	local okWin, Window = pcall(function()
 		return WindUI:CreateWindow({
-			Title = "h4xah",
+			Title = "tawxn (BETA)",
 			Icon = "shield",
 			Author = "by ngthanhtam",
-			Folder = "h4xah_MM2",
+			Folder = "tawxn_MM2",
 			Size = UDim2.fromOffset(620, 440),
 			Transparent = true,
 			Theme = "Midnight",
@@ -2160,7 +2099,7 @@ local function buildWindUI()
 		})
 	end)
 	if not okWin or not Window then
-		warn("[h4xah] CreateWindow failed -> opening fallback UI")
+		warn("[tawxn (BETA)] CreateWindow failed -> opening fallback UI")
 		buildFallbackUI()
 		return
 	end
@@ -2168,7 +2107,7 @@ local function buildWindUI()
 
 	pcall(function()
 		Window:Tag({
-			Title = "v1.0",
+			Title = "BETA",
 			Icon = "",
 			Color = Color3.fromHex("#30ff6a"),
 			Radius = 12,
@@ -2179,7 +2118,7 @@ local function buildWindUI()
 
 	Runtime.notify = function(title, content)
 		pcall(function()
-			WindUI:Notify({ Title = title or "h4xah", Content = content or "", Duration = 3 })
+			WindUI:Notify({ Title = title or "tawxn (BETA)", Content = content or "", Duration = 3 })
 		end)
 	end
 
@@ -2316,7 +2255,7 @@ local function buildWindUI()
 	TabUtil:Button({ Title = M.t("save_cfg"), Callback = function() M.saveConfig(); Runtime.notify("Config", M.t("save_cfg")) end })
 	TabUtil:Button({ Title = M.t("reset_cfg"), Callback = function() M.deleteConfig(); Runtime.notify("Config", M.t("reset_cfg")) end })
 
-	Runtime.notify("h4xah", "by ngthanhtam")
+	Runtime.notify("tawxn (BETA)", "by ngthanhtam")
 end
 
 track(LP.Idled:Connect(function()
@@ -2329,7 +2268,7 @@ track(LP.Idled:Connect(function()
 	end
 end))
 
-_G.__H4XAH_UNINJECT = function()
+_G.__TAWXN_UNINJECT = function()
 	M.alive = false
 	stopFarmTween()
 	clearCoinWatchers()
@@ -2349,7 +2288,8 @@ _G.__H4XAH_UNINJECT = function()
 	for _, gui in ipairs(M.guis) do pcall(function() gui:Destroy() end) end
 	table.clear(M.guis)
 end
-_G.__BESTCLIENT_UNINJECT = _G.__H4XAH_UNINJECT
+_G.__H4XAH_UNINJECT = _G.__TAWXN_UNINJECT
+_G.__BESTCLIENT_UNINJECT = _G.__TAWXN_UNINJECT
 
 buildWindUI()
 
