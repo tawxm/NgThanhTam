@@ -19,7 +19,7 @@ if not LP then
 end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-print("[h4xah] v10.51 loading...")
+print("[h4xah] v10.52 loading...")
 
 local M = {
 	alive = true,
@@ -528,29 +528,73 @@ local function findLobbyPart()
 	return nil
 end
 
+local function findLobbyAnchors()
+	local anchors = {}
+	for _, name in ipairs({ "Lobby", "SpawnLocation", "LobbySpawn", "Spawns" }) do
+		local obj = workspace:FindFirstChild(name, true)
+		if obj then
+			if obj:IsA("BasePart") then
+				table.insert(anchors, obj.Position)
+			elseif obj:IsA("Model") or obj:IsA("Folder") then
+				for _, d in ipairs(obj:GetDescendants()) do
+					if d:IsA("BasePart") then
+						table.insert(anchors, d.Position)
+						if #anchors >= 12 then break end
+					end
+				end
+			end
+		end
+	end
+	return anchors
+end
+
+local function getCoinContainerInMatch()
+	local container = workspace:FindFirstChild("CoinContainer", true)
+	if not container then return nil end
+	local hasCoin = false
+	for _, obj in ipairs(container:GetChildren()) do
+		if obj:IsA("BasePart") then
+			hasCoin = true
+			break
+		end
+	end
+	return hasCoin and container or nil
+end
+
+local function isNearLobby(pos)
+	for _, p in ipairs(findLobbyAnchors()) do
+		if (pos - p).Magnitude < 55 then
+			return true
+		end
+	end
+	return false
+end
+
 local function isPlayerInMatch(plr)
 	local _, _, hrp = getChar(plr)
 	if not hrp then return false end
-	local y = hrp.Position.Y
-	if y < -120 or y > 600 then return false end
-	local lobbyPart = findLobbyPart()
-	if lobbyPart then
-		if (hrp.Position - lobbyPart.Position).Magnitude < 35 then
-			return false
-		end
-	end
+	local pos = hrp.Position
+	if pos.Y < -120 or pos.Y > 600 then return false end
+	if isNearLobby(pos) then return false end
 	return true
 end
 
 local function isInMatch()
 	if not isPlayerInMatch(LP) then return false end
+	if not getCoinContainerInMatch() then return false end
+
 	local roles = M.roleCache
+	local activeRoles = 0
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if roles[plr] == "Murderer" and getChar(plr) then
-			return true
+		local r = roles[plr]
+		if r == "Murderer" or r == "Sheriff" or r == "Hero" then
+			if getChar(plr) then
+				activeRoles += 1
+			end
 		end
 	end
-	return Runtime.roundActive
+
+	return activeRoles > 0 or Runtime.roundActive
 end
 
 do
@@ -1681,7 +1725,7 @@ local function startSmoothDirectTween(char, hum, hrp, coin, maxTries)
 	end)
 
 	Runtime.farmNoclipConn = RunService.Stepped:Connect(function()
-		if not M.alive or not M.getToggle("autofarm", false) or token ~= Runtime.farmHoldToken then return end
+		if not M.alive or not M.getToggle("autofarm", false) or not isInMatch() or token ~= Runtime.farmHoldToken then return end
 		local c = LP.Character
 		if not c then return end
 		for _, part in ipairs(c:GetDescendants()) do
@@ -1707,7 +1751,7 @@ local function startSmoothDirectTween(char, hum, hrp, coin, maxTries)
 		end
 
 		local c, h, r = getChar()
-		if playbackState == Enum.PlaybackState.Completed and c and h and r and coin and coin.Parent then
+		if playbackState == Enum.PlaybackState.Completed and c and h and r and coin and coin.Parent and isInMatch() then
 			pcall(function()
 				r.AssemblyLinearVelocity = Vector3.zero
 				r.AssemblyAngularVelocity = Vector3.zero
@@ -1741,12 +1785,27 @@ local function startSmoothDirectTween(char, hum, hrp, coin, maxTries)
 end
 
 local function stepCoinFarm()
-	if not M.getToggle("autofarm", false) or not isInMatch() then
+	if not M.getToggle("autofarm", false) then
 		stopFarmTween()
 		return
 	end
+
+	if not isInMatch() then
+		stopFarmTween()
+		return
+	end
+
 	local char, hum, hrp = getChar()
-	if not char or not hum or not hrp then return end
+	if not char or not hum or not hrp then
+		stopFarmTween()
+		return
+	end
+
+	local coinContainer = getCoinContainerInMatch()
+	if not coinContainer then
+		stopFarmTween()
+		return
+	end
 
 	local useTween = M.getToggle("farm_tween_method", true)
 	local useTp = M.getToggle("farm_tp_method", false)
@@ -1762,12 +1821,9 @@ local function stepCoinFarm()
 	end
 
 	local maxTries = math.max(3, math.floor(M.getSlider("attempts", 3)))
-	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
-	if not coinContainer then return end
-
 	local bestCoin, bestDist = nil, math.huge
 	for _, obj in ipairs(coinContainer:GetChildren()) do
-		if obj:IsA("BasePart") and not Runtime.badCoins[obj] then
+		if obj:IsA("BasePart") and not Runtime.badCoins[obj] and not isNearLobby(obj.Position) then
 			local tries = Runtime.coinTries[obj] or 0
 			if tries < maxTries then
 				local d = (obj.Position - hrp.Position).Magnitude
@@ -1833,10 +1889,10 @@ local function stepMovement()
 end
 
 local function printDiagnostics()
-	print("=== [h4xah v10.51 Diagnostics] ===")
+	print("=== [h4xah v10.52 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
 	print("InMatch:", tostring(isInMatch()))
-	print("CoinContainer:", tostring(workspace:FindFirstChild("CoinContainer", true)))
+	print("CoinContainer:", tostring(getCoinContainerInMatch()))
 	print("GunDrop:", tostring(findGunDrop()))
 	for _, plr in ipairs(Players:GetPlayers()) do
 		print("Role:", plr.Name, "->", M.getRole(plr))
@@ -1926,7 +1982,7 @@ local function buildFallbackUI()
 		Font = Enum.Font.Cartoon,
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(180, 155, 255),
-		Text = "h4xah v10.51 (Dự phòng)",
+		Text = "h4xah v10.52 (Dự phòng)",
 	}, frame)
 
 	local y = 40
