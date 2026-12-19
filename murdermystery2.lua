@@ -157,6 +157,7 @@ M.Config = {
 	theme = "Midnight",
 	activeTab = "esp",
 	killauraMode = "medium",
+	language = "en",
 	toggles = {},
 	sliders = {},
 	binds = {},
@@ -210,6 +211,7 @@ do
 				if okDecode and type(data) == "table" then
 					local C = M.Config
 					C.theme = "Midnight"
+					C.language = "en"
 					if type(data.activeTab) == "string" then C.activeTab = data.activeTab end
 					if type(data.killauraMode) == "string" then C.killauraMode = string.gsub(string.lower(data.killauraMode), "%s+", "") end
 					if type(data.toggles) == "table" then C.toggles = data.toggles end
@@ -294,6 +296,7 @@ do
 		melee_tp = "Melee Teleport",
 		melee_range = "Melee / Aura Range", melee_cd = "Stab Delay",
 		tp_gun = "Teleport to gun and back", tp_murd = "Teleport to Murderer", tp_sher = "Teleport to Sheriff",
+		tp_lobby = "Teleport to Lobby",
 		anti_fling = "Anti-Fling",
 		anti_void = "Anti-Void",
 		hb_size = "Hitbox Size (1-20x)", remove_hb = "Remove hitboxes", diag = "Diagnostics (F9)",
@@ -316,8 +319,19 @@ do
 		reset_cfg = "Reset settings",
 	}
 
+	M.Config.language = "en"
+
 	function M.t(key)
 		return PACK[key] or tostring(key)
+	end
+
+	function M.getLang()
+		return "en"
+	end
+
+	function M.setLang()
+		M.Config.language = "en"
+		M.saveConfig()
 	end
 end
 
@@ -342,7 +356,8 @@ local Runtime = {
 	farmTween = nil,
 	farmTweenBusy = false,
 	farmActiveCoin = nil,
-	farmNoclipConn = nil,
+	farmMoveConn = nil,
+	farmNoclipActive = false,
 	flying = false,
 	flyVel = nil,
 	flyGyro = nil,
@@ -376,6 +391,7 @@ local Runtime = {
 	winBgImg = nil,
 	uiWindow = nil,
 	fallbackGui = nil,
+	rebuildingUI = false,
 	fpsGui = nil,
 	fpsBar = nil,
 	fpsLabel = nil,
@@ -444,16 +460,33 @@ local function getChar(plr)
 	return char, hum, hrp
 end
 
+local function findLobbyPart()
+	local exact = workspace:FindFirstChild("Lobby", true)
+	if exact then
+		if exact:IsA("BasePart") then return exact end
+		if exact:IsA("Model") then
+			return exact.PrimaryPart or exact:FindFirstChildWhichIsA("BasePart", true)
+		end
+	end
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			local low = string.lower(obj.Name)
+			if low == "lobbyspawn" or low:find("lobby", 1, true) then
+				return obj
+			end
+		end
+	end
+	return nil
+end
+
 local function isPlayerInMatch(plr)
 	local _, _, hrp = getChar(plr)
 	if not hrp then return false end
 	local y = hrp.Position.Y
 	if y < -120 or y > 600 then return false end
-	local lobby = workspace:FindFirstChild("Lobby", true)
-	if lobby and lobby:IsA("BasePart") then
-		if (hrp.Position - lobby.Position).Magnitude < 30 then
-			return false
-		end
+	local lobby = findLobbyPart()
+	if lobby and (hrp.Position - lobby.Position).Magnitude < 35 then
+		return false
 	end
 	return true
 end
@@ -940,23 +973,6 @@ local function setNoclip(enabled)
 	end
 end
 
-local function setFarmNoclip(enabled)
-	if Runtime.farmNoclipConn then
-		Runtime.farmNoclipConn:Disconnect()
-		Runtime.farmNoclipConn = nil
-	end
-	if enabled then
-		Runtime.farmNoclipConn = RunService.Stepped:Connect(function()
-			if not M.alive or not M.getToggle("autofarm", false) or not isInMatch() then return end
-			local char = LP.Character
-			if not char then return end
-			for _, p in ipairs(char:GetDescendants()) do
-				if p:IsA("BasePart") then p.CanCollide = false end
-			end
-		end)
-	end
-end
-
 local function stopFly()
 	Runtime.flying = false
 	if Runtime.flyVel then pcall(function() Runtime.flyVel:Destroy() end) Runtime.flyVel = nil end
@@ -1195,6 +1211,32 @@ local function tpToRole(roleName)
 		end
 	end
 	Runtime.notify("Teleport", roleName .. " not found")
+end
+
+local function tpToLobby()
+	local char, _, hrp = getChar()
+	if not char or not hrp then return end
+	local lobby = findLobbyPart()
+	if lobby then
+		pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = lobby.CFrame + Vector3.new(0, 4, 0)
+		end)
+		Runtime.notify("Teleport", "Teleported to Lobby")
+		return
+	end
+	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
+	if spawn then
+		pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = spawn.CFrame + Vector3.new(0, 4, 0)
+		end)
+		Runtime.notify("Teleport", "Teleported to Spawn")
+		return
+	end
+	Runtime.notify("Teleport", "Lobby not found")
 end
 
 local function serverHop()
@@ -1520,6 +1562,29 @@ local function stepCombat()
 	end
 end
 
+local function setFarmNoclip(enabled)
+	if enabled then
+		if Runtime.farmMoveConn then return end
+		Runtime.farmNoclipActive = true
+		Runtime.farmMoveConn = RunService.Stepped:Connect(function()
+			if not M.alive or not Runtime.farmNoclipActive then return end
+			local char = LP.Character
+			if not char then return end
+			for _, part in ipairs(char:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+				end
+			end
+		end)
+	else
+		Runtime.farmNoclipActive = false
+		if Runtime.farmMoveConn then
+			Runtime.farmMoveConn:Disconnect()
+			Runtime.farmMoveConn = nil
+		end
+	end
+end
+
 local function stopFarmTween()
 	setFarmNoclip(false)
 	if Runtime.farmTween then
@@ -1530,28 +1595,29 @@ local function stopFarmTween()
 	Runtime.farmActiveCoin = nil
 end
 
-local function startDirectCoinTween(hrp, coin, maxTries)
+local function startSmoothCoinTween(char, hrp, coin, maxTries)
 	stopFarmTween()
+	setFarmNoclip(true)
+
 	Runtime.farmTweenBusy = true
 	Runtime.farmActiveCoin = coin
 	Runtime.coinTries[coin] = (Runtime.coinTries[coin] or 0) + 1
-	setFarmNoclip(true)
 
-	local speed = math.clamp(M.getSlider("tween_speed", 70), 16, 100)
-	local goalCf = coin.CFrame
-	local dist = (goalCf.Position - hrp.Position).Magnitude
-	local duration = math.clamp(dist / speed, 0.08, 12)
+	local speed = math.clamp(M.getSlider("tween_speed", 58), 45, 70)
+	local goalPos = coin.Position + Vector3.new(0, 1.5, 0)
+	local dist = (goalPos - hrp.Position).Magnitude
+	local duration = math.clamp(dist / speed, 0.06, 8)
 
+	local goalCf = CFrame.new(goalPos)
 	local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = goalCf })
 	Runtime.farmTween = tw
 
 	tw.Completed:Connect(function()
-		if Runtime.farmTween == tw then Runtime.farmTween = nil end
+		if Runtime.farmTween == tw then
+			Runtime.farmTween = nil
+		end
 		Runtime.farmTweenBusy = false
 		Runtime.farmActiveCoin = nil
-		if not M.getToggle("autofarm", false) or not isInMatch() then
-			setFarmNoclip(false)
-		end
 		if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
 			Runtime.badCoins[coin] = true
 		end
@@ -1566,7 +1632,12 @@ local function stepCoinFarm()
 		return
 	end
 	local char, _, hrp = getChar()
-	if not char or not hrp then return end
+	if not char or not hrp then
+		stopFarmTween()
+		return
+	end
+
+	setFarmNoclip(true)
 
 	local useTween = M.getToggle("farm_tween_method", false)
 	local useTp = M.getToggle("farm_tp_method", not useTween)
@@ -1598,15 +1669,12 @@ local function stepCoinFarm()
 
 	if bestCoin then
 		if useTween then
-			startDirectCoinTween(hrp, bestCoin, maxTries)
+			startSmoothCoinTween(char, hrp, bestCoin, maxTries)
 		else
-			setFarmNoclip(true)
 			Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
-			pcall(function() hrp.CFrame = bestCoin.CFrame end)
+			local goalCf = bestCoin.CFrame + Vector3.new(0, 1.5, 0)
+			pcall(function() hrp.CFrame = goalCf end)
 			task.delay(1.2, function()
-				if not M.getToggle("autofarm", false) or not isInMatch() then
-					setFarmNoclip(false)
-				end
 				if bestCoin and bestCoin.Parent and (Runtime.coinTries[bestCoin] or 0) >= maxTries then
 					Runtime.badCoins[bestCoin] = true
 				end
@@ -1638,8 +1706,9 @@ local function stepMovement()
 			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
 			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
 			local spd = M.getSlider("fly_speed", 45)
-			Runtime.flyVel.Velocity = dir.Magnitude > 0 and dir.Unit * spd or Vector3.zero
-			Runtime.flyGyro.CFrame = cam.CFrame
+			local targetVel = dir.Magnitude > 0 and dir.Unit * spd or Vector3.zero
+			Runtime.flyVel.Velocity = Runtime.flyVel.Velocity:Lerp(targetVel, 0.25)
+			Runtime.flyGyro.CFrame = Runtime.flyGyro.CFrame:Lerp(cam.CFrame, 0.25)
 		end
 	elseif Runtime.flying then
 		stopFly()
@@ -1772,7 +1841,7 @@ local function buildFallbackUI()
 	end
 
 	addBtn("autofarm", false, function(v)
-		if v and isInMatch() then setFarmNoclip(true) else stopFarmTween() end
+		if not v then stopFarmTween() end
 	end)
 	addBtn("farm_tp_method", true, function(v)
 		if v then M.Config.toggles.farm_tween_method = false; stopFarmTween() end
@@ -1879,6 +1948,7 @@ local function buildWindUI()
 	TabTeleport:Button({ Title = M.t("tp_gun"), Callback = tpToGunAndBack })
 	TabTeleport:Button({ Title = M.t("tp_murd"), Callback = function() tpToRole("Murderer") end })
 	TabTeleport:Button({ Title = M.t("tp_sher"), Callback = function() tpToRole("Sheriff") end })
+	TabTeleport:Button({ Title = M.t("tp_lobby"), Callback = tpToLobby })
 
 	Controls.anti_fling = function(v) setAntiFling(v) end
 	Controls.anti_void = function(v) setAntiVoid(v) end
@@ -1892,7 +1962,7 @@ local function buildWindUI()
 	local tpToggle, tweenToggle
 	TabFarm:Toggle({ Title = M.t("autofarm"), Value = M.getToggle("autofarm", false), Callback = function(v)
 		M.setToggle("autofarm", v)
-		if v and isInMatch() then setFarmNoclip(true) else stopFarmTween() end
+		if not v then stopFarmTween() end
 	end })
 	tpToggle = TabFarm:Toggle({ Title = M.t("farm_tp_method"), Value = M.getToggle("farm_tp_method", true), Callback = function(v)
 		if farmSyncing then return end
@@ -1924,7 +1994,7 @@ local function buildWindUI()
 		M.saveDebounced()
 		farmSyncing = false
 	end })
-	TabFarm:Slider({ Title = M.t("tween_speed"), Step = 1, Value = { Min = 16, Max = 100, Default = math.clamp(M.getSlider("tween_speed", 70), 16, 100) }, Callback = function(v) M.setSlider("tween_speed", v) end })
+	TabFarm:Slider({ Title = M.t("tween_speed"), Step = 1, Value = { Min = 45, Max = 70, Default = math.clamp(M.getSlider("tween_speed", 58), 45, 70) }, Callback = function(v) M.setSlider("tween_speed", math.clamp(v, 45, 70)) end })
 	TabFarm:Slider({ Title = M.t("attempts"), Step = 1, Value = { Min = 3, Max = 10, Default = math.clamp(M.getSlider("attempts", 3), 3, 10) }, Callback = function(v) M.setSlider("attempts", v) end })
 	TabFarm:Button({ Title = M.t("reset_coins"), Callback = function() table.clear(Runtime.badCoins); table.clear(Runtime.coinTries); Runtime.notify("Farm", M.t("reset_coins")) end })
 
@@ -1945,7 +2015,7 @@ local function buildWindUI()
 	end })
 	TabUtil:Toggle({ Title = M.t("anti_afk"), Value = M.getToggle("anti_afk", true), Callback = function(v) M.setToggle("anti_afk", v) end })
 	TabUtil:Button({ Title = M.t("refresh_roles"), Callback = function() M.refreshRoles(true); updateESP(); Runtime.notify("Roles", M.t("refresh_roles")) end })
-	TabUtil:Button({ Title = M.t("fix_col"), Callback = function() setNoclip(false); setFarmNoclip(false); setAntiFling(false); Runtime.notify("Util", M.t("fix_col")) end })
+	TabUtil:Button({ Title = M.t("fix_col"), Callback = function() setNoclip(false); setAntiFling(false); Runtime.notify("Util", M.t("fix_col")) end })
 	TabUtil:Button({ Title = M.t("copy_job"), Callback = function()
 		if setclipboard then pcall(setclipboard, tostring(game.JobId)) end
 		Runtime.notify("Misc", M.t("copy_job"))
