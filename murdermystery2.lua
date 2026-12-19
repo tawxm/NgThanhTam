@@ -3,7 +3,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TextChatService = game:GetService("TextChatService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -360,7 +359,7 @@ local Controls = {}
 local Runtime = {
 	badCoins = {},
 	coinTries = {},
-	farmTween = nil,
+	farmTweenConn = nil,
 	farmTweenBusy = false,
 	farmActiveCoin = nil,
 	farmMoveConn = nil,
@@ -494,11 +493,11 @@ local function findLobbyPart()
 	return nil
 end
 
-local function hasActiveCoins()
-	local container = workspace:FindFirstChild("CoinContainer", true)
-	if not container then return false end
-	for _, obj in ipairs(container:GetChildren()) do
-		if obj:IsA("BasePart") then
+local function isNearLobby(pos)
+	local lobby = findLobbyPart()
+	if lobby then
+		local lPos = lobby:IsA("Model") and lobby:GetPivot().Position or lobby.Position
+		if (pos - lPos).Magnitude < 55 then
 			return true
 		end
 	end
@@ -510,23 +509,31 @@ local function isPlayerInMatch(plr)
 	if not hrp then return false end
 	local y = hrp.Position.Y
 	if y < -120 or y > 600 then return false end
-	local lobby = findLobbyPart()
-	if lobby and (hrp.Position - lobby.Position).Magnitude < 42 then
-		return false
-	end
+	if isNearLobby(hrp.Position) then return false end
 	return true
+end
+
+local function hasAliveRoleInMatch()
+	local roles = M.roleCache
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP and isPlayerInMatch(plr) then
+			local r = roles[plr]
+			if r == "Murderer" or r == "Sheriff" or r == "Hero" then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 local function isInMatch()
 	if not isPlayerInMatch(LP) then return false end
-	if hasActiveCoins() then return true end
-	local roles = M.roleCache
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP and roles[plr] == "Murderer" and getChar(plr) then
-			return true
-		end
+	local container = workspace:FindFirstChild("CoinContainer", true)
+	if not container then return false end
+	if not hasAliveRoleInMatch() and not Runtime.roundActive then
+		return false
 	end
-	return Runtime.roundActive
+	return true
 end
 
 do
@@ -913,6 +920,7 @@ local function setAntiFling(enabled)
 	end
 	if enabled then
 		Runtime.antiFlingConn = track(RunService.Stepped:Connect(function()
+			if Runtime.flingBusy then return end
 			local char, _, hrp = getChar()
 			if not char or not hrp then return end
 			if hrp.AssemblyLinearVelocity.Magnitude > 140 then
@@ -939,6 +947,7 @@ local function setAntiVoid(enabled)
 	end
 	if enabled then
 		Runtime.antiVoidConn = track(RunService.Heartbeat:Connect(function()
+			if Runtime.farmTweenBusy or Runtime.flingBusy then return end
 			local char, _, hrp = getChar()
 			if not char or not hrp then return end
 			if hrp.Position.Y > -40 and hrp.AssemblyLinearVelocity.Magnitude < 65 then
@@ -1240,15 +1249,38 @@ local function tpToRole(roleName)
 	Runtime.notify("Teleport", roleName .. " not found")
 end
 
-local function stopFarmTween()
-	if Runtime.farmMoveConn then
-		Runtime.farmMoveConn:Disconnect()
-		Runtime.farmMoveConn = nil
+local function setFarmNoclip(enabled)
+	if enabled then
+		if Runtime.farmMoveConn then return end
+		Runtime.farmNoclipActive = true
+		Runtime.farmMoveConn = RunService.Stepped:Connect(function()
+			if not M.alive or not Runtime.farmNoclipActive then return end
+			local char = LP.Character
+			if not char then return end
+			for _, part in ipairs(char:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+				end
+			end
+		end)
+	else
+		Runtime.farmNoclipActive = false
+		if Runtime.farmMoveConn then
+			Runtime.farmMoveConn:Disconnect()
+			Runtime.farmMoveConn = nil
+		end
 	end
-	Runtime.farmNoclipActive = false
-	if Runtime.farmTween then
-		pcall(function() Runtime.farmTween:Cancel() end)
-		Runtime.farmTween = nil
+end
+
+local function stopFarmTween()
+	if Runtime.farmTweenConn then
+		Runtime.farmTweenConn:Disconnect()
+		Runtime.farmTweenConn = nil
+	end
+	setFarmNoclip(false)
+	local char, hum = getChar()
+	if hum then
+		pcall(function() hum.PlatformStand = false end)
 	end
 	Runtime.farmTweenBusy = false
 	Runtime.farmActiveCoin = nil
@@ -1271,6 +1303,7 @@ local function tpToLobby()
 
 	pcall(function()
 		hum.Sit = false
+		hum.PlatformStand = false
 		hum:ChangeState(Enum.HumanoidStateType.GettingUp)
 		for _, part in ipairs(char:GetDescendants()) do
 			if part:IsA("BasePart") then
@@ -1305,36 +1338,45 @@ local function flingPlayer(targetPlr)
 
 	Runtime.flingBusy = true
 	local returnCf = hrp.CFrame
-	local power = math.clamp(M.getSlider("fling_power", 95), 35, 220)
+	local power = math.clamp(M.getSlider("fling_power", 140), 60, 260)
 	local autoReturn = M.getToggle("fling_return", true)
 	local safeFling = M.getToggle("fling_safe", true)
 
-	local bv = Instance.new("BodyVelocity")
-	bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
-	bv.Parent = hrp
+	local spin = Instance.new("BodyAngularVelocity")
+	spin.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+	spin.P = math.huge
+	spin.AngularVelocity = Vector3.new(0, power * 18, 0)
+	spin.Parent = hrp
 
-	local bav = Instance.new("BodyAngularVelocity")
-	bav.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
-	bav.AngularVelocity = Vector3.new(0, power * 1.4, 0)
-	bav.Parent = hrp
+	local push = Instance.new("BodyVelocity")
+	push.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+	push.P = math.huge
+	push.Parent = hrp
 
+	local angle = 0
 	local t0 = os.clock()
-	while M.alive and (os.clock() - t0 < 0.75) do
-		local c2, _, h2 = getChar()
+	while M.alive and (os.clock() - t0 < 0.85) do
+		local c2, h2_hum, h2 = getChar()
 		local tc2, _, th2 = getChar(targetPlr)
-		if not c2 or not h2 or not tc2 or not th2 then break end
+		if not c2 or not h2_hum or not h2 or not tc2 or not th2 then break end
+
 		for _, p in ipairs(c2:GetDescendants()) do
 			if p:IsA("BasePart") then p.CanCollide = false end
 		end
-		local dir = (th2.Position - h2.Position)
-		local unit = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, -1)
-		h2.CFrame = CFrame.new(th2.Position + th2.AssemblyLinearVelocity * 0.08)
-		bv.Velocity = unit * power + Vector3.new(0, power * 0.65, 0)
-		task.wait(0.03)
+
+		angle += 0.65
+		local orbitPos = th2.Position + Vector3.new(math.cos(angle) * 1.4, -0.6, math.sin(angle) * 1.4)
+		local outDir = (th2.Position - h2.Position)
+		if outDir.Magnitude < 0.05 then outDir = Vector3.new(1, 0, 0) else outDir = outDir.Unit end
+
+		h2.AssemblyAngularVelocity = Vector3.new(0, power * 18, 0)
+		h2.CFrame = CFrame.lookAt(orbitPos, th2.Position)
+		push.Velocity = Vector3.new(outDir.X * power * 2.4, -power * 0.9, outDir.Z * power * 2.4)
+		task.wait(0.025)
 	end
 
-	pcall(function() bv:Destroy() end)
-	pcall(function() bav:Destroy() end)
+	pcall(function() spin:Destroy() end)
+	pcall(function() push:Destroy() end)
 
 	if autoReturn then
 		local c2, _, h2 = getChar()
@@ -1345,9 +1387,7 @@ local function flingPlayer(targetPlr)
 				h2.CFrame = returnCf + Vector3.new(0, 2, 0)
 			end)
 		end
-	end
-
-	if safeFling then
+	elseif safeFling then
 		local c2, _, h2 = getChar()
 		if c2 and h2 then
 			pcall(function()
@@ -1657,7 +1697,7 @@ local function stepCombat()
 
 	if inMatch and myRole ~= "Murderer" and M.getToggle("auto_grab", false) and os.clock() - Runtime.lastGrab >= 0.35 then
 		local gunDrop = findGunDrop()
-		if gunDrop and gunDrop:IsA("BasePart") then
+		if gunDrop and gunDrop:IsA("BasePart") and not isNearLobby(gunDrop.Position) then
 			Runtime.lastGrab = os.clock()
 			local touchFn = executor("firetouchinterest")
 			if touchFn then
@@ -1668,7 +1708,7 @@ local function stepCombat()
 			end
 			pcall(function()
 				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.CFrame = gunDrop.CFrame + Vector3.new(0, 1.5, 0)
+				hrp.CFrame = CFrame.new(gunDrop.Position + Vector3.new(0, 1.5, 0))
 			end)
 		end
 	end
@@ -1732,30 +1772,7 @@ local function stepCombat()
 	end
 end
 
-local function setFarmNoclip(enabled)
-	if enabled then
-		if Runtime.farmMoveConn then return end
-		Runtime.farmNoclipActive = true
-		Runtime.farmMoveConn = RunService.Stepped:Connect(function()
-			if not M.alive or not Runtime.farmNoclipActive then return end
-			local char = LP.Character
-			if not char then return end
-			for _, part in ipairs(char:GetDescendants()) do
-				if part:IsA("BasePart") then
-					part.CanCollide = false
-				end
-			end
-		end)
-	else
-		Runtime.farmNoclipActive = false
-		if Runtime.farmMoveConn then
-			Runtime.farmMoveConn:Disconnect()
-			Runtime.farmMoveConn = nil
-		end
-	end
-end
-
-local function startSmoothCoinTween(char, hrp, coin, maxTries)
+local function startDirectCoinTween(coin, maxTries)
 	stopFarmTween()
 	setFarmNoclip(true)
 
@@ -1764,26 +1781,52 @@ local function startSmoothCoinTween(char, hrp, coin, maxTries)
 	Runtime.coinTries[coin] = (Runtime.coinTries[coin] or 0) + 1
 
 	local speed = math.clamp(M.getSlider("tween_speed", 58), 45, 70)
-	local goalPos = coin.Position + Vector3.new(0, 1.5, 0)
-	local dist = (goalPos - hrp.Position).Magnitude
-	local duration = math.clamp(dist / speed, 0.06, 8)
 
-	local goalCf = CFrame.new(goalPos)
-	local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = goalCf })
-	Runtime.farmTween = tw
+	Runtime.farmTweenConn = RunService.Heartbeat:Connect(function(dt)
+		if not M.alive or not M.getToggle("autofarm", false) or not isInMatch() then
+			stopFarmTween()
+			return
+		end
+		if not coin or not coin.Parent or isNearLobby(coin.Position) then
+			stopFarmTween()
+			return
+		end
+		local char, hum, hrp = getChar()
+		if not char or not hum or not hrp then
+			stopFarmTween()
+			return
+		end
 
-	tw.Completed:Connect(function()
-		if Runtime.farmTween == tw then
-			Runtime.farmTween = nil
+		hum.PlatformStand = true
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.CanCollide = false
+			end
 		end
-		Runtime.farmTweenBusy = false
-		Runtime.farmActiveCoin = nil
-		if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
-			Runtime.badCoins[coin] = true
+
+		local targetPos = coin.Position
+		local delta = targetPos - hrp.Position
+		local dist = delta.Magnitude
+		if dist <= 2.2 then
+			stopFarmTween()
+			return
 		end
+
+		local step = math.min(dist, speed * math.clamp(dt, 0.001, 0.05))
+		local nextPos = hrp.Position + delta.Unit * step
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.CFrame = CFrame.lookAt(nextPos, targetPos)
 	end)
 
-	tw:Play()
+	task.delay(6.5, function()
+		if Runtime.farmActiveCoin == coin and Runtime.farmTweenBusy then
+			stopFarmTween()
+			if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
+				Runtime.badCoins[coin] = true
+			end
+		end
+	end)
 end
 
 local function stepCoinFarm()
@@ -1797,28 +1840,24 @@ local function stepCoinFarm()
 		return
 	end
 
-	setFarmNoclip(true)
-
 	local useTween = M.getToggle("farm_tween_method", false)
 	local useTp = M.getToggle("farm_tp_method", not useTween)
 	if not useTween and not useTp then useTp = true end
 
-	if useTween then
-		if Runtime.farmTweenBusy and Runtime.farmActiveCoin and Runtime.farmActiveCoin.Parent then
-			return
-		end
-		if Runtime.farmTweenBusy then
-			stopFarmTween()
-		end
+	if useTween and Runtime.farmTweenBusy and Runtime.farmActiveCoin and Runtime.farmActiveCoin.Parent then
+		return
 	end
 
 	local maxTries = math.max(3, math.floor(M.getSlider("attempts", 3)))
 	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
-	if not coinContainer then return end
+	if not coinContainer then
+		stopFarmTween()
+		return
+	end
 
 	local bestCoin, bestDist = nil, math.huge
 	for _, obj in ipairs(coinContainer:GetChildren()) do
-		if obj:IsA("BasePart") and not Runtime.badCoins[obj] then
+		if obj:IsA("BasePart") and not Runtime.badCoins[obj] and not isNearLobby(obj.Position) then
 			local tries = Runtime.coinTries[obj] or 0
 			if tries < maxTries then
 				local d = (obj.Position - hrp.Position).Magnitude
@@ -1827,19 +1866,24 @@ local function stepCoinFarm()
 		end
 	end
 
-	if bestCoin then
-		if useTween then
-			startSmoothCoinTween(char, hrp, bestCoin, maxTries)
-		else
-			Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
-			local goalCf = bestCoin.CFrame + Vector3.new(0, 1.5, 0)
-			pcall(function() hrp.CFrame = goalCf end)
-			task.delay(1.2, function()
-				if bestCoin and bestCoin.Parent and (Runtime.coinTries[bestCoin] or 0) >= maxTries then
-					Runtime.badCoins[bestCoin] = true
-				end
-			end)
-		end
+	if not bestCoin then
+		stopFarmTween()
+		return
+	end
+
+	if useTween then
+		startDirectCoinTween(bestCoin, maxTries)
+	else
+		Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
+		pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(bestCoin.Position)
+		end)
+		task.delay(1.2, function()
+			if bestCoin and bestCoin.Parent and (Runtime.coinTries[bestCoin] or 0) >= maxTries then
+				Runtime.badCoins[bestCoin] = true
+			end
+		end)
 	end
 end
 
@@ -2126,7 +2170,7 @@ local function buildWindUI()
 	TabFling:Toggle({ Title = M.t("fling_aura"), Value = M.getToggle("fling_aura", false), Callback = function(v) M.setToggle("fling_aura", v) end })
 	TabFling:Toggle({ Title = M.t("fling_return"), Value = M.getToggle("fling_return", true), Callback = function(v) M.setToggle("fling_return", v) end })
 	TabFling:Toggle({ Title = M.t("fling_safe"), Value = M.getToggle("fling_safe", true), Callback = function(v) M.setToggle("fling_safe", v) end })
-	TabFling:Slider({ Title = M.t("fling_power"), Step = 5, Value = { Min = 35, Max = 220, Default = math.clamp(M.getSlider("fling_power", 95), 35, 220) }, Callback = function(v) M.setSlider("fling_power", v) end })
+	TabFling:Slider({ Title = M.t("fling_power"), Step = 5, Value = { Min = 60, Max = 260, Default = math.clamp(M.getSlider("fling_power", 140), 60, 260) }, Callback = function(v) M.setSlider("fling_power", v) end })
 
 	Controls.anti_fling = function(v) setAntiFling(v) end
 	Controls.anti_void = function(v) setAntiVoid(v) end
