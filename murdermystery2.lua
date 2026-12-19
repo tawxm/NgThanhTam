@@ -19,7 +19,7 @@ if not LP then
 end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-print("[h4xah] v10.52 loading...")
+print("[h4xah] v10.53 loading...")
 
 local M = {
 	alive = true,
@@ -157,7 +157,6 @@ M.Config = {
 	theme = "Midnight",
 	activeTab = "esp",
 	killauraMode = "medium",
-	language = "vi",
 	toggles = {},
 	sliders = {},
 	binds = {},
@@ -213,7 +212,6 @@ do
 					C.theme = "Midnight"
 					if type(data.activeTab) == "string" then C.activeTab = data.activeTab end
 					if type(data.killauraMode) == "string" then C.killauraMode = string.gsub(string.lower(data.killauraMode), "%s+", "") end
-					if type(data.language) == "string" then C.language = data.language end
 					if type(data.toggles) == "table" then C.toggles = data.toggles end
 					if type(data.sliders) == "table" then C.sliders = data.sliders end
 					if type(data.binds) == "table" then C.binds = data.binds end
@@ -272,121 +270,54 @@ do
 end
 
 do
-	local PACKS = {
-		en = {
-			tab_visual = "Visual", tab_combat = "Combat", tab_teleport = "Teleport",
-			tab_hvh = "HVH", tab_farm = "Farm", tab_move = "Movement", tab_misc = "Misc",
-			show_fps = "Show FPS & Ping",
-			esp_players = "Player ESP",
-			esp_tags = "Name Tags",
-			gun_esp = "Gun ESP",
-			esp_tracers = "Role Tracers",
-			auto_chat = "Auto chat Sheriff, Murder",
-			spectate_role = "Spectate Role",
-			spectate_target = "Spectate Target",
-			killaura = "Kill By Mode",
-			killaura_mode = "Kill Mode",
-			xray = "X-Ray",
-			aim_shoot = "Auto Shoot Murder",
-			aim_wall = "Wall Check",
-			auto_grab = "Auto Grab Gun",
-			murder_evade = "Murder Evade",
-			aim_fov = "FOV (degrees)", aim_cd = "Shot Cooldown", aim_pred = "Prediction (sec)",
-			melee_enable = "Murderer Aura",
-			auto_throw = "Auto Throw",
-			melee_tp = "Melee Teleport",
-			melee_range = "Melee / Aura Range", melee_cd = "Stab Delay",
-			tp_gun = "Teleport to gun and back", tp_murd = "Teleport to Murderer", tp_sher = "Teleport to Sheriff", tp_lobby = "Teleport to Lobby",
-			anti_fling = "Anti-Fling",
-			anti_void = "Anti-Void",
-			hb_size = "Hitbox Size (1-20x)", remove_hb = "Remove hitboxes", diag = "Diagnostics (F9)",
-			autofarm = "Auto Farm Coins",
-			farm_tp_method = "Teleport method",
-			farm_tween_method = "Tween method",
-			tween_under_floor = "Tween under floor",
-			tween_speed = "Tween Speed",
-			attempts = "Attempts per coin", reset_coins = "Reset coin memory",
-			fly = "Fly (WASD)",
-			noclip = "Noclip",
-			inf_jump = "Infinite Jump",
-			auto_sprint = "Auto Sprint",
-			walkspeed = "WalkSpeed", speed_val = "Speed Value",
-			jump_power = "JumpPower", jump_val = "Jump Value",
-			fly_speed = "Fly Speed",
-			fullbright = "Fullbright",
-			anti_afk = "Anti-AFK",
-			lang_dd = "Language",
-			refresh_roles = "Refresh roles", fix_col = "Fix collisions", copy_job = "Copy JobId",
-			server_hop = "Server Hop", rejoin = "Rejoin Server", save_cfg = "Save config",
-			reset_cfg = "Reset settings",
-		},
-		vi = {
-			tab_visual = "Hiển thị", tab_combat = "Chiến đấu", tab_teleport = "Dịch chuyển",
-			tab_hvh = "HVH", tab_farm = "Cày xu", tab_move = "Di chuyển", tab_misc = "Khác",
-			show_fps = "Hiện FPS & Ping",
-			esp_players = "ESP Người chơi",
-			esp_tags = "Thẻ tên",
-			gun_esp = "ESP Súng",
-			esp_tracers = "Tia vai trò",
-			auto_chat = "Tự chat Sheriff, Murder",
-			spectate_role = "Soi vai trò",
-			spectate_target = "Mục tiêu soi",
-			killaura = "Kill Theo Chế Độ",
-			killaura_mode = "Chế độ Kill",
-			xray = "Xuyên tường map",
-			aim_shoot = "Tự bắn Murder",
-			aim_wall = "Kiểm tra vật cản",
-			auto_grab = "Tự nhặt súng",
-			murder_evade = "Né Murderer",
-			aim_fov = "Góc nhìn FOV", aim_cd = "Thời gian hồi bắn", aim_pred = "Dự đoán (giây)",
-			melee_enable = "Aura Murderer",
-			auto_throw = "Tự ném dao",
-			melee_tp = "Dịch chuyển cận chiến",
-			melee_range = "Tầm chém / Aura", melee_cd = "Độ trễ đâm",
-			tp_gun = "Dịch chuyển tới súng rồi quay lại", tp_murd = "Dịch chuyển tới Murderer", tp_sher = "Dịch chuyển tới Sheriff", tp_lobby = "Dịch chuyển tới sảnh",
-			anti_fling = "Chống hất văng",
-			anti_void = "Chống rơi vực",
-			hb_size = "Kích thước Hitbox (1-20x)", remove_hb = "Xóa Hitbox", diag = "Chẩn đoán (F9)",
-			autofarm = "Tự cày xu",
-			farm_tp_method = "Kiểu dịch chuyển",
-			farm_tween_method = "Kiểu bay mượt",
-			tween_under_floor = "Bay dưới nền chạm xu",
-			tween_speed = "Tốc độ bay",
-			attempts = "Số lần thử mỗi xu", reset_coins = "Xóa bộ nhớ xu",
-			fly = "Bay (WASD)",
-			noclip = "Xuyên tường",
-			inf_jump = "Nhảy vô hạn",
-			auto_sprint = "Tự chạy nhanh",
-			walkspeed = "Tốc độ chạy", speed_val = "Giá trị tốc độ",
-			jump_power = "Lực nhảy", jump_val = "Giá trị nhảy",
-			fly_speed = "Tốc độ bay",
-			fullbright = "Sáng toàn map",
-			anti_afk = "Chống AFK",
-			lang_dd = "Ngôn ngữ",
-			refresh_roles = "Làm mới vai trò", fix_col = "Sửa va chạm", copy_job = "Sao chép JobId",
-			server_hop = "Đổi server", rejoin = "Vào lại server", save_cfg = "Lưu cấu hình",
-			reset_cfg = "Đặt lại cài đặt",
-		},
+	local PACK = {
+		tab_visual = "Visual", tab_combat = "Combat", tab_teleport = "Teleport",
+		tab_hvh = "HVH", tab_farm = "Farm", tab_move = "Movement", tab_misc = "Misc",
+		show_fps = "Show FPS & Ping",
+		esp_players = "Player ESP",
+		esp_tags = "Name Tags",
+		gun_esp = "Gun ESP",
+		esp_tracers = "Role Tracers",
+		auto_chat = "Auto chat Sheriff, Murder",
+		spectate_role = "Spectate Role",
+		spectate_target = "Spectate Target",
+		killaura = "Kill By Mode",
+		killaura_mode = "Kill Mode",
+		xray = "X-Ray",
+		aim_shoot = "Auto Shoot Murder",
+		aim_wall = "Wall Check",
+		auto_grab = "Auto Grab Gun",
+		murder_evade = "Murder Evade",
+		aim_fov = "FOV (degrees)", aim_cd = "Shot Cooldown", aim_pred = "Prediction (sec)",
+		melee_enable = "Murderer Aura",
+		auto_throw = "Auto Throw",
+		melee_tp = "Melee Teleport",
+		melee_range = "Melee / Aura Range", melee_cd = "Stab Delay",
+		tp_gun = "Teleport to gun and back", tp_murd = "Teleport to Murderer", tp_sher = "Teleport to Sheriff",
+		anti_fling = "Anti-Fling",
+		anti_void = "Anti-Void",
+		hb_size = "Hitbox Size (1-20x)", remove_hb = "Remove hitboxes", diag = "Diagnostics (F9)",
+		autofarm = "Auto Farm Coins",
+		farm_tp_method = "Teleport method",
+		farm_tween_method = "Tween method",
+		tween_speed = "Tween Speed",
+		attempts = "Attempts per coin", reset_coins = "Reset coin memory",
+		fly = "Fly (WASD)",
+		noclip = "Noclip",
+		inf_jump = "Infinite Jump",
+		auto_sprint = "Auto Sprint",
+		walkspeed = "WalkSpeed", speed_val = "Speed Value",
+		jump_power = "JumpPower", jump_val = "Jump Value",
+		fly_speed = "Fly Speed",
+		fullbright = "Fullbright",
+		anti_afk = "Anti-AFK",
+		refresh_roles = "Refresh roles", fix_col = "Fix collisions", copy_job = "Copy JobId",
+		server_hop = "Server Hop", rejoin = "Rejoin Server", save_cfg = "Save config",
+		reset_cfg = "Reset settings",
 	}
 
-	local lang = M.Config.language
-	if lang ~= "vi" and lang ~= "en" then lang = "vi" end
-	M.Config.language = lang
-
 	function M.t(key)
-		local pack = PACKS[lang] or PACKS.vi
-		return pack[key] or PACKS.vi[key] or tostring(key)
-	end
-
-	function M.getLang()
-		return lang
-	end
-
-	function M.setLang(code)
-		if code ~= "en" and code ~= "vi" then return end
-		lang = code
-		M.Config.language = code
-		M.saveConfig()
+		return PACK[key] or tostring(key)
 	end
 end
 
@@ -412,7 +343,7 @@ local Runtime = {
 	farmTweenBusy = false,
 	farmActiveCoin = nil,
 	farmNoclipConn = nil,
-	farmHoldToken = 0,
+	farmToken = 0,
 	flying = false,
 	flyVel = nil,
 	flyGyro = nil,
@@ -446,7 +377,6 @@ local Runtime = {
 	winBgImg = nil,
 	uiWindow = nil,
 	fallbackGui = nil,
-	rebuildingUI = false,
 	fpsGui = nil,
 	fpsBar = nil,
 	fpsLabel = nil,
@@ -515,19 +445,6 @@ local function getChar(plr)
 	return char, hum, hrp
 end
 
-local function findLobbyPart()
-	local lobby = workspace:FindFirstChild("Lobby", true)
-	if lobby then
-		if lobby:IsA("BasePart") then return lobby end
-		if lobby:IsA("Model") then
-			return lobby.PrimaryPart or lobby:FindFirstChildWhichIsA("BasePart", true)
-		end
-	end
-	local spawnLoc = workspace:FindFirstChild("SpawnLocation", true)
-	if spawnLoc and spawnLoc:IsA("BasePart") then return spawnLoc end
-	return nil
-end
-
 local function findLobbyAnchors()
 	local anchors = {}
 	for _, name in ipairs({ "Lobby", "SpawnLocation", "LobbySpawn", "Spawns" }) do
@@ -548,19 +465,6 @@ local function findLobbyAnchors()
 	return anchors
 end
 
-local function getCoinContainerInMatch()
-	local container = workspace:FindFirstChild("CoinContainer", true)
-	if not container then return nil end
-	local hasCoin = false
-	for _, obj in ipairs(container:GetChildren()) do
-		if obj:IsA("BasePart") then
-			hasCoin = true
-			break
-		end
-	end
-	return hasCoin and container or nil
-end
-
 local function isNearLobby(pos)
 	for _, p in ipairs(findLobbyAnchors()) do
 		if (pos - p).Magnitude < 55 then
@@ -568,6 +472,17 @@ local function isNearLobby(pos)
 		end
 	end
 	return false
+end
+
+local function getMatchCoinContainer()
+	local container = workspace:FindFirstChild("CoinContainer", true)
+	if not container then return nil end
+	for _, obj in ipairs(container:GetChildren()) do
+		if obj:IsA("BasePart") then
+			return container
+		end
+	end
+	return nil
 end
 
 local function isPlayerInMatch(plr)
@@ -581,7 +496,7 @@ end
 
 local function isInMatch()
 	if not isPlayerInMatch(LP) then return false end
-	if not getCoinContainerInMatch() then return false end
+	if not getMatchCoinContainer() then return false end
 
 	local roles = M.roleCache
 	local activeRoles = 0
@@ -593,7 +508,6 @@ local function isInMatch()
 			end
 		end
 	end
-
 	return activeRoles > 0 or Runtime.roundActive
 end
 
@@ -704,7 +618,7 @@ do
 				Runtime.sheriffAlive = false
 				if not Runtime.sheriffDeadNotified then
 					Runtime.sheriffDeadNotified = true
-					Runtime.notify("Cảnh báo", "Sheriff đã chết")
+					Runtime.notify("Alert", "Sheriff is dead")
 				end
 			end
 
@@ -716,7 +630,7 @@ do
 						Runtime.heroPlayer = plr
 						if not Runtime.heroNotified then
 							Runtime.heroNotified = true
-							Runtime.notify("Anh hùng", plr.Name .. " là Hero")
+							Runtime.notify("Hero", plr.Name .. " is Hero")
 						end
 						if not Runtime.heroChatSent then
 							Runtime.heroChatSent = true
@@ -1068,6 +982,23 @@ local function setNoclip(enabled)
 	end
 end
 
+local function setFarmNoclip(enabled)
+	if Runtime.farmNoclipConn then
+		Runtime.farmNoclipConn:Disconnect()
+		Runtime.farmNoclipConn = nil
+	end
+	if enabled then
+		Runtime.farmNoclipConn = RunService.Stepped:Connect(function()
+			if not M.alive or not M.getToggle("autofarm", false) or not isInMatch() then return end
+			local char = LP.Character
+			if not char then return end
+			for _, p in ipairs(char:GetDescendants()) do
+				if p:IsA("BasePart") then p.CanCollide = false end
+			end
+		end)
+	end
+end
+
 local function stopFly()
 	Runtime.flying = false
 	if Runtime.flyVel then pcall(function() Runtime.flyVel:Destroy() end) Runtime.flyVel = nil end
@@ -1300,33 +1231,17 @@ local function tpToRole(roleName)
 			local _, _, tHrp = getChar(plr)
 			if tHrp then
 				pcall(function() hrp.CFrame = tHrp.CFrame * CFrame.new(0, 0, 4) end)
-				Runtime.notify("Dịch chuyển", "Đã tới " .. roleName .. ": " .. plr.Name)
+				Runtime.notify("Teleport", "Teleported to " .. roleName .. ": " .. plr.Name)
 				return
 			end
 		end
 	end
-	Runtime.notify("Dịch chuyển", "Không tìm thấy " .. roleName)
-end
-
-local function tpToLobby()
-	local char, _, hrp = getChar()
-	if not char or not hrp then return end
-	local lobbyPart = findLobbyPart()
-	if lobbyPart then
-		pcall(function()
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
-			hrp.CFrame = lobbyPart.CFrame + Vector3.new(0, 3.5, 0)
-		end)
-		Runtime.notify("Dịch chuyển", "Đã về sảnh")
-	else
-		Runtime.notify("Dịch chuyển", "Không tìm thấy sảnh")
-	end
+	Runtime.notify("Teleport", roleName .. " not found")
 end
 
 local function serverHop()
 	local body = httpGetSafe(string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", game.PlaceId))
-	if not body then Runtime.notify("Server", "Đổi server thất bại"); return end
+	if not body then Runtime.notify("Server", "Server hop failed"); return end
 	local okDec, data = pcall(function() return HttpService:JSONDecode(body) end)
 	if okDec and data and type(data.data) == "table" then
 		for _, srv in ipairs(data.data) do
@@ -1336,7 +1251,7 @@ local function serverHop()
 			end
 		end
 	end
-	Runtime.notify("Server", "Không tìm thấy server khác")
+	Runtime.notify("Server", "No alternate server found")
 end
 
 local function findTool(keys)
@@ -1641,42 +1556,32 @@ local function stepCombat()
 					hrp.AssemblyAngularVelocity = Vector3.zero
 					hrp.CFrame = pick.hrp.CFrame * CFrame.new(0, 0, -3) + Vector3.new(0, 1.5, 0)
 				end)
-				Runtime.notify("Né", "Dịch chuyển -> " .. pick.plr.Name)
+				Runtime.notify("Evade", "TP -> " .. pick.plr.Name)
 			end
 		end
 	end
 end
 
-local function releaseFarmPose(char, hum, hrp)
-	if hum and hum.Parent then
-		pcall(function()
-			hum.PlatformStand = false
-			hum.AutoRotate = true
-		end)
-	end
-	if hrp and hrp.Parent then
-		pcall(function()
-			hrp.Anchored = false
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
-		end)
-	end
-end
-
 local function stopFarmTween()
-	Runtime.farmHoldToken += 1
-	if Runtime.farmNoclipConn then
-		Runtime.farmNoclipConn:Disconnect()
-		Runtime.farmNoclipConn = nil
-	end
+	Runtime.farmToken += 1
+	setFarmNoclip(false)
 	if Runtime.farmTween then
 		pcall(function() Runtime.farmTween:Cancel() end)
 		Runtime.farmTween = nil
 	end
 	Runtime.farmTweenBusy = false
 	Runtime.farmActiveCoin = nil
-	local char, hum, hrp = getChar()
-	releaseFarmPose(char, hum, hrp)
+	local _, hum, hrp = getChar()
+	if hum then
+		pcall(function() hum.PlatformStand = false; hum.AutoRotate = true end)
+	end
+	if hrp then
+		pcall(function()
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end)
+	end
 end
 
 local function touchCoin(hrp, coin)
@@ -1689,91 +1594,44 @@ local function touchCoin(hrp, coin)
 	end
 end
 
-local function makeHeadTouchUnderFloorCFrame(coinPos, lookTargetPos)
-	local headOffset = 1.9
-	local targetPos = Vector3.new(coinPos.X, coinPos.Y - headOffset, coinPos.Z)
-	local flatLook = CFrame.lookAt(targetPos, Vector3.new(lookTargetPos.X, targetPos.Y, lookTargetPos.Z))
-	return flatLook * CFrame.Angles(math.rad(72), 0, 0)
-end
-
-local function startSmoothDirectTween(char, hum, hrp, coin, maxTries)
-	if Runtime.farmNoclipConn then
-		Runtime.farmNoclipConn:Disconnect()
-		Runtime.farmNoclipConn = nil
-	end
-	if Runtime.farmTween then
-		pcall(function() Runtime.farmTween:Cancel() end)
-		Runtime.farmTween = nil
-	end
-
-	Runtime.farmHoldToken += 1
-	local token = Runtime.farmHoldToken
+local function startDirectCoinTween(hrp, coin, maxTries)
+	stopFarmTween()
+	local token = Runtime.farmToken
 	Runtime.farmTweenBusy = true
 	Runtime.farmActiveCoin = coin
 	Runtime.coinTries[coin] = (Runtime.coinTries[coin] or 0) + 1
 
-	local useUnderFloor = M.getToggle("tween_under_floor", true)
+	setFarmNoclip(true)
+
 	local speed = math.clamp(M.getSlider("tween_speed", 70), 16, 100)
-	local goalCf = useUnderFloor and makeHeadTouchUnderFloorCFrame(coin.Position, hrp.Position) or CFrame.new(coin.Position)
+	local goalCf = coin.CFrame
+	local dist = (goalCf.Position - hrp.Position).Magnitude
+	local duration = math.clamp(dist / speed, 0.08, 12)
 
 	pcall(function()
-		hum.PlatformStand = useUnderFloor
-		hum.AutoRotate = not useUnderFloor
 		hrp.Anchored = false
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.AssemblyAngularVelocity = Vector3.zero
 	end)
 
-	Runtime.farmNoclipConn = RunService.Stepped:Connect(function()
-		if not M.alive or not M.getToggle("autofarm", false) or not isInMatch() or token ~= Runtime.farmHoldToken then return end
-		local c = LP.Character
-		if not c then return end
-		for _, part in ipairs(c:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.CanCollide = false
-			end
-		end
-	end)
-
-	local dist = (goalCf.Position - hrp.Position).Magnitude
-	local duration = math.clamp(dist / speed, 0.08, 12)
 	local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = goalCf })
 	Runtime.farmTween = tw
 
 	tw.Completed:Connect(function(playbackState)
-		if token ~= Runtime.farmHoldToken then return end
-		if Runtime.farmTween == tw then
-			Runtime.farmTween = nil
-		end
-		if Runtime.farmNoclipConn then
-			Runtime.farmNoclipConn:Disconnect()
-			Runtime.farmNoclipConn = nil
-		end
+		if token ~= Runtime.farmToken then return end
+		if Runtime.farmTween == tw then Runtime.farmTween = nil end
+		setFarmNoclip(false)
 
-		local c, h, r = getChar()
-		if playbackState == Enum.PlaybackState.Completed and c and h and r and coin and coin.Parent and isInMatch() then
+		local _, _, r = getChar()
+		if playbackState == Enum.PlaybackState.Completed and r and coin and coin.Parent and isInMatch() then
 			pcall(function()
 				r.AssemblyLinearVelocity = Vector3.zero
 				r.AssemblyAngularVelocity = Vector3.zero
-				r.CFrame = goalCf
-				r.Anchored = true
+				r.CFrame = coin.CFrame
 			end)
 			touchCoin(r, coin)
-			task.delay(0.18, function()
-				if token ~= Runtime.farmHoldToken then return end
-				touchCoin(r, coin)
-				local c2, h2, r2 = getChar()
-				releaseFarmPose(c2, h2, r2)
-				Runtime.farmTweenBusy = false
-				Runtime.farmActiveCoin = nil
-				if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
-					Runtime.badCoins[coin] = true
-				end
-			end)
-			return
 		end
 
-		releaseFarmPose(c, h, r)
 		Runtime.farmTweenBusy = false
 		Runtime.farmActiveCoin = nil
 		if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
@@ -1785,24 +1643,14 @@ local function startSmoothDirectTween(char, hum, hrp, coin, maxTries)
 end
 
 local function stepCoinFarm()
-	if not M.getToggle("autofarm", false) then
+	if not M.getToggle("autofarm", false) or not isInMatch() then
 		stopFarmTween()
 		return
 	end
 
-	if not isInMatch() then
-		stopFarmTween()
-		return
-	end
-
-	local char, hum, hrp = getChar()
-	if not char or not hum or not hrp then
-		stopFarmTween()
-		return
-	end
-
-	local coinContainer = getCoinContainerInMatch()
-	if not coinContainer then
+	local _, _, hrp = getChar()
+	local coinContainer = getMatchCoinContainer()
+	if not hrp or not coinContainer then
 		stopFarmTween()
 		return
 	end
@@ -1834,13 +1682,16 @@ local function stepCoinFarm()
 
 	if bestCoin then
 		if useTween then
-			startSmoothDirectTween(char, hum, hrp, bestCoin, maxTries)
+			startDirectCoinTween(hrp, bestCoin, maxTries)
 		else
+			setFarmNoclip(true)
 			Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
-			local goalCf = bestCoin.CFrame
-			pcall(function() hrp.CFrame = goalCf end)
+			pcall(function() hrp.CFrame = bestCoin.CFrame end)
 			touchCoin(hrp, bestCoin)
-			task.delay(1.2, function()
+			task.delay(0.35, function()
+				if not M.getToggle("autofarm", false) or not isInMatch() then
+					setFarmNoclip(false)
+				end
 				if bestCoin and bestCoin.Parent and (Runtime.coinTries[bestCoin] or 0) >= maxTries then
 					Runtime.badCoins[bestCoin] = true
 				end
@@ -1889,10 +1740,10 @@ local function stepMovement()
 end
 
 local function printDiagnostics()
-	print("=== [h4xah v10.52 Diagnostics] ===")
+	print("=== [h4xah v10.53 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
 	print("InMatch:", tostring(isInMatch()))
-	print("CoinContainer:", tostring(getCoinContainerInMatch()))
+	print("CoinContainer:", tostring(getMatchCoinContainer()))
 	print("GunDrop:", tostring(findGunDrop()))
 	for _, plr in ipairs(Players:GetPlayers()) do
 		print("Role:", plr.Name, "->", M.getRole(plr))
@@ -1968,8 +1819,8 @@ local function buildFallbackUI()
 	Runtime.fallbackGui = gui
 
 	local frame = new("Frame", {
-		Size = UDim2.fromOffset(250, 320),
-		Position = UDim2.new(0.5, -125, 0.5, -160),
+		Size = UDim2.fromOffset(250, 290),
+		Position = UDim2.new(0.5, -125, 0.5, -145),
 		BackgroundColor3 = Color3.fromRGB(16, 16, 24),
 		BorderSizePixel = 0,
 		Active = true,
@@ -1982,7 +1833,7 @@ local function buildFallbackUI()
 		Font = Enum.Font.Cartoon,
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(180, 155, 255),
-		Text = "h4xah v10.52 (Dự phòng)",
+		Text = "h4xah v10.53 (Fallback)",
 	}, frame)
 
 	local y = 40
@@ -1994,26 +1845,27 @@ local function buildFallbackUI()
 			Font = Enum.Font.Cartoon,
 			TextSize = 13,
 			TextColor3 = Color3.fromRGB(240, 240, 250),
-			Text = M.t(key) .. ": " .. (M.getToggle(key, defaultVal) and "BẬT" or "TẮT"),
+			Text = M.t(key) .. ": " .. (M.getToggle(key, defaultVal) and "ON" or "OFF"),
 		}, frame)
 		corner(btn, 6)
 		btn.MouseButton1Click:Connect(function()
 			local nv = not M.getToggle(key, defaultVal)
 			M.setToggle(key, nv)
 			if onClick then onClick(nv) end
-			btn.Text = M.t(key) .. ": " .. (nv and "BẬT" or "TẮT")
+			btn.Text = M.t(key) .. ": " .. (nv and "ON" or "OFF")
 		end)
 		y += 38
 	end
 
-	addBtn("autofarm", false)
+	addBtn("autofarm", false, function(v)
+		if v then setFarmNoclip(true) else stopFarmTween() end
+	end)
 	addBtn("farm_tp_method", false, function(v)
 		if v then M.Config.toggles.farm_tween_method = false; stopFarmTween() end
 	end)
 	addBtn("farm_tween_method", true, function(v)
 		if v then M.Config.toggles.farm_tp_method = false; stopFarmTween() end
 	end)
-	addBtn("tween_under_floor", true)
 	addBtn("auto_grab", false)
 	addBtn("show_fps", false, function(v) setFpsUI(v) end)
 end
@@ -2033,7 +1885,7 @@ local function buildWindUI()
 		return WindUI:CreateWindow({
 			Title = "h4xah",
 			Icon = "shield",
-			Author = "bởi ngthanhtam",
+			Author = "by ngthanhtam",
 			Folder = "h4xah_MM2",
 			Size = UDim2.fromOffset(620, 440),
 			Transparent = true,
@@ -2113,7 +1965,6 @@ local function buildWindUI()
 	TabTeleport:Button({ Title = M.t("tp_gun"), Callback = tpToGunAndBack })
 	TabTeleport:Button({ Title = M.t("tp_murd"), Callback = function() tpToRole("Murderer") end })
 	TabTeleport:Button({ Title = M.t("tp_sher"), Callback = function() tpToRole("Sheriff") end })
-	TabTeleport:Button({ Title = M.t("tp_lobby"), Callback = tpToLobby })
 
 	Controls.anti_fling = function(v) setAntiFling(v) end
 	Controls.anti_void = function(v) setAntiVoid(v) end
@@ -2128,10 +1979,9 @@ local function buildWindUI()
 	TabFarm:Toggle({ Title = M.t("autofarm"), Value = M.getToggle("autofarm", false), Callback = function(v)
 		M.setToggle("autofarm", v)
 		if v then
-			setNoclip(true)
+			if isInMatch() then setFarmNoclip(true) end
 		else
 			stopFarmTween()
-			if not M.getToggle("noclip", false) then setNoclip(false) end
 		end
 	end })
 	tpToggle = TabFarm:Toggle({ Title = M.t("farm_tp_method"), Value = M.getToggle("farm_tp_method", false), Callback = function(v)
@@ -2164,10 +2014,9 @@ local function buildWindUI()
 		M.saveDebounced()
 		farmSyncing = false
 	end })
-	TabFarm:Toggle({ Title = M.t("tween_under_floor"), Value = M.getToggle("tween_under_floor", true), Callback = function(v) M.setToggle("tween_under_floor", v) end })
 	TabFarm:Slider({ Title = M.t("tween_speed"), Step = 1, Value = { Min = 16, Max = 100, Default = math.clamp(M.getSlider("tween_speed", 70), 16, 100) }, Callback = function(v) M.setSlider("tween_speed", v) end })
 	TabFarm:Slider({ Title = M.t("attempts"), Step = 1, Value = { Min = 3, Max = 10, Default = math.clamp(M.getSlider("attempts", 3), 3, 10) }, Callback = function(v) M.setSlider("attempts", v) end })
-	TabFarm:Button({ Title = M.t("reset_coins"), Callback = function() table.clear(Runtime.badCoins); table.clear(Runtime.coinTries); Runtime.notify("Cày xu", M.t("reset_coins")) end })
+	TabFarm:Button({ Title = M.t("reset_coins"), Callback = function() table.clear(Runtime.badCoins); table.clear(Runtime.coinTries); Runtime.notify("Farm", M.t("reset_coins")) end })
 
 	TabMove:Toggle({ Title = M.t("fly"), Value = M.getToggle("fly", false), Callback = function(v) M.setToggle("fly", v); if not v then stopFly() end end })
 	Controls.noclip = function(v) setNoclip(v) end
@@ -2180,38 +2029,23 @@ local function buildWindUI()
 	TabMove:Slider({ Title = M.t("jump_val"), Step = 1, Value = { Min = 50, Max = 160, Default = M.getSlider("jump_value", 65) }, Callback = function(v) M.setSlider("jump_value", v) end })
 	TabMove:Slider({ Title = M.t("fly_speed"), Step = 1, Value = { Min = 16, Max = 140, Default = M.getSlider("fly_speed", 45) }, Callback = function(v) M.setSlider("fly_speed", v) end })
 
-	TabUtil:Dropdown({
-		Title = M.t("lang_dd"),
-		Values = { "Tiếng Việt", "English" },
-		Value = M.getLang() == "en" and "English" or "Tiếng Việt",
-		Callback = function(v)
-			local code = (v == "English") and "en" or "vi"
-			if code == M.getLang() or Runtime.rebuildingUI then return end
-			Runtime.rebuildingUI = true
-			M.setLang(code)
-			task.defer(function()
-				buildWindUI()
-				Runtime.rebuildingUI = false
-			end)
-		end,
-	})
 	TabUtil:Toggle({ Title = M.t("fullbright"), Value = M.getToggle("fullbright", false), Callback = function(v)
 		M.setToggle("fullbright", v)
 		if not v then restoreLighting() end
 	end })
 	TabUtil:Toggle({ Title = M.t("anti_afk"), Value = M.getToggle("anti_afk", true), Callback = function(v) M.setToggle("anti_afk", v) end })
-	TabUtil:Button({ Title = M.t("refresh_roles"), Callback = function() M.refreshRoles(true); updateESP(); Runtime.notify("Vai trò", M.t("refresh_roles")) end })
-	TabUtil:Button({ Title = M.t("fix_col"), Callback = function() setNoclip(false); setAntiFling(false); Runtime.notify("Tiện ích", M.t("fix_col")) end })
+	TabUtil:Button({ Title = M.t("refresh_roles"), Callback = function() M.refreshRoles(true); updateESP(); Runtime.notify("Roles", M.t("refresh_roles")) end })
+	TabUtil:Button({ Title = M.t("fix_col"), Callback = function() setNoclip(false); setFarmNoclip(false); setAntiFling(false); Runtime.notify("Util", M.t("fix_col")) end })
 	TabUtil:Button({ Title = M.t("copy_job"), Callback = function()
 		if setclipboard then pcall(setclipboard, tostring(game.JobId)) end
-		Runtime.notify("Khác", M.t("copy_job"))
+		Runtime.notify("Misc", M.t("copy_job"))
 	end })
 	TabUtil:Button({ Title = M.t("server_hop"), Callback = serverHop })
 	TabUtil:Button({ Title = M.t("rejoin"), Callback = function() pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP) end) end })
-	TabUtil:Button({ Title = M.t("save_cfg"), Callback = function() M.saveConfig(); Runtime.notify("Cấu hình", M.t("save_cfg")) end })
-	TabUtil:Button({ Title = M.t("reset_cfg"), Callback = function() M.deleteConfig(); Runtime.notify("Cấu hình", M.t("reset_cfg")) end })
+	TabUtil:Button({ Title = M.t("save_cfg"), Callback = function() M.saveConfig(); Runtime.notify("Config", M.t("save_cfg")) end })
+	TabUtil:Button({ Title = M.t("reset_cfg"), Callback = function() M.deleteConfig(); Runtime.notify("Config", M.t("reset_cfg")) end })
 
-	Runtime.notify("h4xah", "bởi ngthanhtam")
+	Runtime.notify("h4xah", "by ngthanhtam")
 end
 
 track(LP.Idled:Connect(function()
@@ -2249,7 +2083,7 @@ buildWindUI()
 
 if M.getToggle("show_fps", false) then setFpsUI(true) end
 if M.getToggle("xray", false) then setXRay(true) end
-if M.getToggle("noclip", false) or M.getToggle("autofarm", false) then setNoclip(true) end
+if M.getToggle("noclip", false) then setNoclip(true) end
 if M.getToggle("anti_fling", true) then setAntiFling(true) end
 if M.getToggle("anti_void", true) then setAntiVoid(true) end
 if M.getToggle("spectate_role", false) then setSpectate(true) end
