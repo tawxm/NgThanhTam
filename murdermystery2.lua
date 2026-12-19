@@ -19,7 +19,7 @@ if not LP then
 end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-print("[h4xah] v10.49 loading...")
+print("[h4xah] v10.50 loading...")
 
 local M = {
 	alive = true,
@@ -411,7 +411,8 @@ local Runtime = {
 	farmTween = nil,
 	farmTweenBusy = false,
 	farmActiveCoin = nil,
-	farmFloorConn = nil,
+	farmNoclipConn = nil,
+	farmHoldToken = 0,
 	flying = false,
 	flyVel = nil,
 	flyGyro = nil,
@@ -1573,10 +1574,27 @@ local function stepCombat()
 	end
 end
 
+local function releaseFarmPose(char, hum, hrp)
+	if hum and hum.Parent then
+		pcall(function()
+			hum.PlatformStand = false
+			hum.AutoRotate = true
+		end)
+	end
+	if hrp and hrp.Parent then
+		pcall(function()
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end)
+	end
+end
+
 local function stopFarmTween()
-	if Runtime.farmFloorConn then
-		Runtime.farmFloorConn:Disconnect()
-		Runtime.farmFloorConn = nil
+	Runtime.farmHoldToken += 1
+	if Runtime.farmNoclipConn then
+		Runtime.farmNoclipConn:Disconnect()
+		Runtime.farmNoclipConn = nil
 	end
 	if Runtime.farmTween then
 		pcall(function() Runtime.farmTween:Cancel() end)
@@ -1584,6 +1602,8 @@ local function stopFarmTween()
 	end
 	Runtime.farmTweenBusy = false
 	Runtime.farmActiveCoin = nil
+	local char, hum, hrp = getChar()
+	releaseFarmPose(char, hum, hrp)
 end
 
 local function getFloorOffsetY(pos, char)
@@ -1603,67 +1623,100 @@ local function getFloorOffsetY(pos, char)
 	return -5.2
 end
 
-local function startSmoothUnderFloorTween(char, hrp, coin, maxTries)
-	if Runtime.farmFloorConn then
-		Runtime.farmFloorConn:Disconnect()
-		Runtime.farmFloorConn = nil
+local function makeLyingUnderFloorCFrame(pos, offsetY, lookTargetPos)
+	local targetPos = Vector3.new(pos.X, pos.Y + offsetY, pos.Z)
+	local flatLook = CFrame.lookAt(targetPos, Vector3.new(lookTargetPos.X, targetPos.Y, lookTargetPos.Z))
+	return flatLook * CFrame.Angles(math.rad(90), 0, 0)
+end
+
+local function startSmoothUnderFloorTween(char, hum, hrp, coin, maxTries)
+	if Runtime.farmNoclipConn then
+		Runtime.farmNoclipConn:Disconnect()
+		Runtime.farmNoclipConn = nil
 	end
 	if Runtime.farmTween then
 		pcall(function() Runtime.farmTween:Cancel() end)
 		Runtime.farmTween = nil
 	end
 
+	Runtime.farmHoldToken += 1
+	local token = Runtime.farmHoldToken
 	Runtime.farmTweenBusy = true
 	Runtime.farmActiveCoin = coin
 	Runtime.coinTries[coin] = (Runtime.coinTries[coin] or 0) + 1
 
 	local useUnderFloor = M.getToggle("tween_under_floor", true)
 	local speed = math.clamp(M.getSlider("tween_speed", 70), 16, 100)
-	local floorOffset = useUnderFloor and getFloorOffsetY(coin.Position, char) or 1.5
-	local goalPos = coin.Position + Vector3.new(0, floorOffset, 0)
-	local startPos = hrp.Position
-	local dist = (goalPos - startPos).Magnitude
-	local duration = math.clamp(dist / speed, 0.08, 10)
+	local offsetY = useUnderFloor and getFloorOffsetY(coin.Position, char) or 1.5
+	local goalCf = useUnderFloor and makeLyingUnderFloorCFrame(coin.Position, offsetY, hrp.Position) or CFrame.new(coin.Position + Vector3.new(0, 1.5, 0))
 
-	local proxy = Instance.new("CFrameValue")
-	proxy.Value = hrp.CFrame
+	if useUnderFloor then
+		local startCf = makeLyingUnderFloorCFrame(hrp.Position, offsetY, coin.Position)
+		pcall(function()
+			hum.PlatformStand = true
+			hum.AutoRotate = false
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = startCf
+		end)
+	end
 
-	local goalCf = CFrame.new(goalPos)
-	local tw = TweenService:Create(proxy, TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Value = goalCf })
-	Runtime.farmTween = tw
-
-	Runtime.farmFloorConn = RunService.Heartbeat:Connect(function()
-		if not M.alive or not M.getToggle("autofarm", false) or not coin or not coin.Parent then
-			stopFarmTween()
-			return
-		end
-		local c, _, h = getChar()
-		if not c or not h then
-			stopFarmTween()
-			return
-		end
+	Runtime.farmNoclipConn = RunService.Stepped:Connect(function()
+		if not M.alive or not M.getToggle("autofarm", false) or token ~= Runtime.farmHoldToken then return end
+		local c = LP.Character
+		if not c then return end
 		for _, part in ipairs(c:GetDescendants()) do
 			if part:IsA("BasePart") then
 				part.CanCollide = false
 			end
 		end
-		local curFloorOffset = useUnderFloor and getFloorOffsetY(coin.Position, c) or 1.5
-		local liveGoal = CFrame.new(coin.Position + Vector3.new(0, curFloorOffset, 0))
-		local pCf = proxy.Value
-		h.AssemblyLinearVelocity = Vector3.zero
-		h.AssemblyAngularVelocity = Vector3.zero
-		h.CFrame = CFrame.new(pCf.Position) * (liveGoal - liveGoal.Position)
 	end)
 
-	tw.Completed:Connect(function()
-		if Runtime.farmFloorConn then
-			Runtime.farmFloorConn:Disconnect()
-			Runtime.farmFloorConn = nil
-		end
-		proxy:Destroy()
+	local dist = (goalCf.Position - hrp.Position).Magnitude
+	local duration = math.clamp(dist / speed, 0.12, 12)
+	local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { CFrame = goalCf })
+	Runtime.farmTween = tw
+
+	tw.Completed:Connect(function(playbackState)
+		if token ~= Runtime.farmHoldToken then return end
 		if Runtime.farmTween == tw then
 			Runtime.farmTween = nil
 		end
+		if Runtime.farmNoclipConn then
+			Runtime.farmNoclipConn:Disconnect()
+			Runtime.farmNoclipConn = nil
+		end
+
+		local c, h, r = getChar()
+		if playbackState == Enum.PlaybackState.Completed and c and h and r and coin and coin.Parent then
+			local touchFn = executor("firetouchinterest")
+			if touchFn then
+				pcall(function()
+					touchFn(r, coin, 0)
+					touchFn(r, coin, 1)
+				end)
+			end
+			pcall(function()
+				r.AssemblyLinearVelocity = Vector3.zero
+				r.AssemblyAngularVelocity = Vector3.zero
+				r.CFrame = goalCf
+				r.Anchored = true
+			end)
+			task.delay(0.18, function()
+				if token ~= Runtime.farmHoldToken then return end
+				local c2, h2, r2 = getChar()
+				releaseFarmPose(c2, h2, r2)
+				Runtime.farmTweenBusy = false
+				Runtime.farmActiveCoin = nil
+				if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
+					Runtime.badCoins[coin] = true
+				end
+			end)
+			return
+		end
+
+		releaseFarmPose(c, h, r)
 		Runtime.farmTweenBusy = false
 		Runtime.farmActiveCoin = nil
 		if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
@@ -1679,8 +1732,8 @@ local function stepCoinFarm()
 		stopFarmTween()
 		return
 	end
-	local char, _, hrp = getChar()
-	if not char or not hrp then return end
+	local char, hum, hrp = getChar()
+	if not char or not hum or not hrp then return end
 
 	local useTween = M.getToggle("farm_tween_method", false)
 	local useTp = M.getToggle("farm_tp_method", not useTween)
@@ -1712,7 +1765,7 @@ local function stepCoinFarm()
 
 	if bestCoin then
 		if useTween then
-			startSmoothUnderFloorTween(char, hrp, bestCoin, maxTries)
+			startSmoothUnderFloorTween(char, hum, hrp, bestCoin, maxTries)
 		else
 			Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
 			local goalCf = bestCoin.CFrame + Vector3.new(0, 1.5, 0)
@@ -1766,7 +1819,7 @@ local function stepMovement()
 end
 
 local function printDiagnostics()
-	print("=== [h4xah v10.49 Diagnostics] ===")
+	print("=== [h4xah v10.50 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
 	print("CoinContainer:", tostring(workspace:FindFirstChild("CoinContainer", true)))
 	print("GunDrop:", tostring(findGunDrop()))
@@ -1858,7 +1911,7 @@ local function buildFallbackUI()
 		Font = Enum.Font.Cartoon,
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(180, 155, 255),
-		Text = "h4xah v10.49 (Fallback)",
+		Text = "h4xah v10.50 (Fallback)",
 	}, frame)
 
 	local y = 40
