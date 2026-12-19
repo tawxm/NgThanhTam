@@ -19,7 +19,7 @@ if not LP then
 end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-print("[h4xah] v10.47 loading...")
+print("[h4xah] v10.48 loading...")
 
 local M = {
 	alive = true,
@@ -303,6 +303,7 @@ do
 			autofarm = "Auto Farm Coins",
 			farm_tp_method = "Teleport method",
 			farm_tween_method = "Tween method",
+			tween_speed = "Tween Speed",
 			attempts = "Attempts per coin", reset_coins = "Reset coin memory",
 			fly = "Fly (WASD)",
 			noclip = "Noclip",
@@ -348,6 +349,7 @@ do
 			autofarm = "Tự cày xu",
 			farm_tp_method = "Teleport method",
 			farm_tween_method = "Tween method",
+			tween_speed = "Tween Speed",
 			attempts = "Số lần thử mỗi xu", reset_coins = "Xóa bộ nhớ xu",
 			fly = "Bay (WASD)",
 			noclip = "Xuyên tường",
@@ -1589,7 +1591,7 @@ local function stepCoinFarm()
 
 	if useTween and Runtime.farmTweenBusy then return end
 
-	local maxTries = math.max(1, math.floor(M.getSlider("attempts", 3)))
+	local maxTries = math.max(3, math.floor(M.getSlider("attempts", 3)))
 	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
 	if not coinContainer then return end
 
@@ -1609,8 +1611,9 @@ local function stepCoinFarm()
 		local goalCf = bestCoin.CFrame + Vector3.new(0, 1.5, 0)
 		if useTween then
 			Runtime.farmTweenBusy = true
+			local speed = math.clamp(M.getSlider("tween_speed", 70), 16, 100)
 			local dist = (goalCf.Position - hrp.Position).Magnitude
-			local duration = math.clamp(dist / 160, 0.04, 4)
+			local duration = math.clamp(dist / speed, 0.04, 8)
 			local info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
 			local tw = TweenService:Create(hrp, info, { CFrame = goalCf })
 			Runtime.farmTween = tw
@@ -1672,7 +1675,7 @@ local function stepMovement()
 end
 
 local function printDiagnostics()
-	print("=== [h4xah v10.47 Diagnostics] ===")
+	print("=== [h4xah v10.48 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
 	print("CoinContainer:", tostring(workspace:FindFirstChild("CoinContainer", true)))
 	print("GunDrop:", tostring(findGunDrop()))
@@ -1764,7 +1767,7 @@ local function buildFallbackUI()
 		Font = Enum.Font.Cartoon,
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(180, 155, 255),
-		Text = "h4xah v10.47 (Fallback)",
+		Text = "h4xah v10.48 (Fallback)",
 	}, frame)
 
 	local y = 40
@@ -1939,7 +1942,8 @@ local function buildWindUI()
 		M.saveDebounced()
 		farmSyncing = false
 	end })
-	TabFarm:Slider({ Title = M.t("attempts"), Step = 1, Value = { Min = 1, Max = 10, Default = M.getSlider("attempts", 3) }, Callback = function(v) M.setSlider("attempts", v) end })
+	TabFarm:Slider({ Title = M.t("tween_speed"), Step = 1, Value = { Min = 16, Max = 100, Default = math.clamp(M.getSlider("tween_speed", 70), 16, 100) }, Callback = function(v) M.setSlider("tween_speed", v) end })
+	TabFarm:Slider({ Title = M.t("attempts"), Step = 1, Value = { Min = 3, Max = 10, Default = math.clamp(M.getSlider("attempts", 3), 3, 10) }, Callback = function(v) M.setSlider("attempts", v) end })
 	TabFarm:Button({ Title = M.t("reset_coins"), Callback = function() table.clear(Runtime.badCoins); table.clear(Runtime.coinTries); Runtime.notify("Farm", M.t("reset_coins")) end })
 
 	TabMove:Toggle({ Title = M.t("fly"), Value = M.getToggle("fly", false), Callback = function(v) M.setToggle("fly", v); if not v then stopFly() end end })
