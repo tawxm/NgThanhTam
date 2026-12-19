@@ -19,7 +19,7 @@ if not LP then
 end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-print("[h4xah] v10.53 loading...")
+print("[h4xah] v10.49 loading...")
 
 local M = {
 	alive = true,
@@ -343,7 +343,6 @@ local Runtime = {
 	farmTweenBusy = false,
 	farmActiveCoin = nil,
 	farmNoclipConn = nil,
-	farmToken = 0,
 	flying = false,
 	flyVel = nil,
 	flyGyro = nil,
@@ -445,70 +444,29 @@ local function getChar(plr)
 	return char, hum, hrp
 end
 
-local function findLobbyAnchors()
-	local anchors = {}
-	for _, name in ipairs({ "Lobby", "SpawnLocation", "LobbySpawn", "Spawns" }) do
-		local obj = workspace:FindFirstChild(name, true)
-		if obj then
-			if obj:IsA("BasePart") then
-				table.insert(anchors, obj.Position)
-			elseif obj:IsA("Model") or obj:IsA("Folder") then
-				for _, d in ipairs(obj:GetDescendants()) do
-					if d:IsA("BasePart") then
-						table.insert(anchors, d.Position)
-						if #anchors >= 12 then break end
-					end
-				end
-			end
-		end
-	end
-	return anchors
-end
-
-local function isNearLobby(pos)
-	for _, p in ipairs(findLobbyAnchors()) do
-		if (pos - p).Magnitude < 55 then
-			return true
-		end
-	end
-	return false
-end
-
-local function getMatchCoinContainer()
-	local container = workspace:FindFirstChild("CoinContainer", true)
-	if not container then return nil end
-	for _, obj in ipairs(container:GetChildren()) do
-		if obj:IsA("BasePart") then
-			return container
-		end
-	end
-	return nil
-end
-
 local function isPlayerInMatch(plr)
 	local _, _, hrp = getChar(plr)
 	if not hrp then return false end
-	local pos = hrp.Position
-	if pos.Y < -120 or pos.Y > 600 then return false end
-	if isNearLobby(pos) then return false end
+	local y = hrp.Position.Y
+	if y < -120 or y > 600 then return false end
+	local lobby = workspace:FindFirstChild("Lobby", true)
+	if lobby and lobby:IsA("BasePart") then
+		if (hrp.Position - lobby.Position).Magnitude < 30 then
+			return false
+		end
+	end
 	return true
 end
 
 local function isInMatch()
 	if not isPlayerInMatch(LP) then return false end
-	if not getMatchCoinContainer() then return false end
-
 	local roles = M.roleCache
-	local activeRoles = 0
 	for _, plr in ipairs(Players:GetPlayers()) do
-		local r = roles[plr]
-		if r == "Murderer" or r == "Sheriff" or r == "Hero" then
-			if getChar(plr) then
-				activeRoles += 1
-			end
+		if roles[plr] == "Murderer" and getChar(plr) then
+			return true
 		end
 	end
-	return activeRoles > 0 or Runtime.roundActive
+	return Runtime.roundActive
 end
 
 do
@@ -1077,7 +1035,7 @@ local function updateESP()
 
 				if showTags then
 					local head = char:FindFirstChild("Head") or hrp
-					if not data.billboard or data.billboard.Adnee ~= head then
+					if not data.billboard or data.billboard.Adornee ~= head then
 						if data.billboard then pcall(function() data.billboard:Destroy() end) end
 						local bb = Instance.new("BillboardGui")
 						bb.Name = "ESP_Tag"
@@ -1563,7 +1521,6 @@ local function stepCombat()
 end
 
 local function stopFarmTween()
-	Runtime.farmToken += 1
 	setFarmNoclip(false)
 	if Runtime.farmTween then
 		pcall(function() Runtime.farmTween:Cancel() end)
@@ -1571,36 +1528,13 @@ local function stopFarmTween()
 	end
 	Runtime.farmTweenBusy = false
 	Runtime.farmActiveCoin = nil
-	local _, hum, hrp = getChar()
-	if hum then
-		pcall(function() hum.PlatformStand = false; hum.AutoRotate = true end)
-	end
-	if hrp then
-		pcall(function()
-			hrp.Anchored = false
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
-		end)
-	end
-end
-
-local function touchCoin(hrp, coin)
-	local touchFn = executor("firetouchinterest")
-	if touchFn and hrp and coin and coin.Parent then
-		pcall(function()
-			touchFn(hrp, coin, 0)
-			touchFn(hrp, coin, 1)
-		end)
-	end
 end
 
 local function startDirectCoinTween(hrp, coin, maxTries)
 	stopFarmTween()
-	local token = Runtime.farmToken
 	Runtime.farmTweenBusy = true
 	Runtime.farmActiveCoin = coin
 	Runtime.coinTries[coin] = (Runtime.coinTries[coin] or 0) + 1
-
 	setFarmNoclip(true)
 
 	local speed = math.clamp(M.getSlider("tween_speed", 70), 16, 100)
@@ -1608,32 +1542,16 @@ local function startDirectCoinTween(hrp, coin, maxTries)
 	local dist = (goalCf.Position - hrp.Position).Magnitude
 	local duration = math.clamp(dist / speed, 0.08, 12)
 
-	pcall(function()
-		hrp.Anchored = false
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-	end)
-
 	local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = goalCf })
 	Runtime.farmTween = tw
 
-	tw.Completed:Connect(function(playbackState)
-		if token ~= Runtime.farmToken then return end
+	tw.Completed:Connect(function()
 		if Runtime.farmTween == tw then Runtime.farmTween = nil end
-		setFarmNoclip(false)
-
-		local _, _, r = getChar()
-		if playbackState == Enum.PlaybackState.Completed and r and coin and coin.Parent and isInMatch() then
-			pcall(function()
-				r.AssemblyLinearVelocity = Vector3.zero
-				r.AssemblyAngularVelocity = Vector3.zero
-				r.CFrame = coin.CFrame
-			end)
-			touchCoin(r, coin)
-		end
-
 		Runtime.farmTweenBusy = false
 		Runtime.farmActiveCoin = nil
+		if not M.getToggle("autofarm", false) or not isInMatch() then
+			setFarmNoclip(false)
+		end
 		if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
 			Runtime.badCoins[coin] = true
 		end
@@ -1647,17 +1565,12 @@ local function stepCoinFarm()
 		stopFarmTween()
 		return
 	end
+	local char, _, hrp = getChar()
+	if not char or not hrp then return end
 
-	local _, _, hrp = getChar()
-	local coinContainer = getMatchCoinContainer()
-	if not hrp or not coinContainer then
-		stopFarmTween()
-		return
-	end
-
-	local useTween = M.getToggle("farm_tween_method", true)
-	local useTp = M.getToggle("farm_tp_method", false)
-	if not useTween and not useTp then useTween = true end
+	local useTween = M.getToggle("farm_tween_method", false)
+	local useTp = M.getToggle("farm_tp_method", not useTween)
+	if not useTween and not useTp then useTp = true end
 
 	if useTween then
 		if Runtime.farmTweenBusy and Runtime.farmActiveCoin and Runtime.farmActiveCoin.Parent then
@@ -1669,9 +1582,12 @@ local function stepCoinFarm()
 	end
 
 	local maxTries = math.max(3, math.floor(M.getSlider("attempts", 3)))
+	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
+	if not coinContainer then return end
+
 	local bestCoin, bestDist = nil, math.huge
 	for _, obj in ipairs(coinContainer:GetChildren()) do
-		if obj:IsA("BasePart") and not Runtime.badCoins[obj] and not isNearLobby(obj.Position) then
+		if obj:IsA("BasePart") and not Runtime.badCoins[obj] then
 			local tries = Runtime.coinTries[obj] or 0
 			if tries < maxTries then
 				local d = (obj.Position - hrp.Position).Magnitude
@@ -1687,8 +1603,7 @@ local function stepCoinFarm()
 			setFarmNoclip(true)
 			Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
 			pcall(function() hrp.CFrame = bestCoin.CFrame end)
-			touchCoin(hrp, bestCoin)
-			task.delay(0.35, function()
+			task.delay(1.2, function()
 				if not M.getToggle("autofarm", false) or not isInMatch() then
 					setFarmNoclip(false)
 				end
@@ -1740,10 +1655,9 @@ local function stepMovement()
 end
 
 local function printDiagnostics()
-	print("=== [h4xah v10.53 Diagnostics] ===")
+	print("=== [h4xah v10.49 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
-	print("InMatch:", tostring(isInMatch()))
-	print("CoinContainer:", tostring(getMatchCoinContainer()))
+	print("CoinContainer:", tostring(workspace:FindFirstChild("CoinContainer", true)))
 	print("GunDrop:", tostring(findGunDrop()))
 	for _, plr in ipairs(Players:GetPlayers()) do
 		print("Role:", plr.Name, "->", M.getRole(plr))
@@ -1833,7 +1747,7 @@ local function buildFallbackUI()
 		Font = Enum.Font.Cartoon,
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(180, 155, 255),
-		Text = "h4xah v10.53 (Fallback)",
+		Text = "h4xah v10.49 (Fallback)",
 	}, frame)
 
 	local y = 40
@@ -1858,12 +1772,12 @@ local function buildFallbackUI()
 	end
 
 	addBtn("autofarm", false, function(v)
-		if v then setFarmNoclip(true) else stopFarmTween() end
+		if v and isInMatch() then setFarmNoclip(true) else stopFarmTween() end
 	end)
-	addBtn("farm_tp_method", false, function(v)
+	addBtn("farm_tp_method", true, function(v)
 		if v then M.Config.toggles.farm_tween_method = false; stopFarmTween() end
 	end)
-	addBtn("farm_tween_method", true, function(v)
+	addBtn("farm_tween_method", false, function(v)
 		if v then M.Config.toggles.farm_tp_method = false; stopFarmTween() end
 	end)
 	addBtn("auto_grab", false)
@@ -1978,13 +1892,9 @@ local function buildWindUI()
 	local tpToggle, tweenToggle
 	TabFarm:Toggle({ Title = M.t("autofarm"), Value = M.getToggle("autofarm", false), Callback = function(v)
 		M.setToggle("autofarm", v)
-		if v then
-			if isInMatch() then setFarmNoclip(true) end
-		else
-			stopFarmTween()
-		end
+		if v and isInMatch() then setFarmNoclip(true) else stopFarmTween() end
 	end })
-	tpToggle = TabFarm:Toggle({ Title = M.t("farm_tp_method"), Value = M.getToggle("farm_tp_method", false), Callback = function(v)
+	tpToggle = TabFarm:Toggle({ Title = M.t("farm_tp_method"), Value = M.getToggle("farm_tp_method", true), Callback = function(v)
 		if farmSyncing then return end
 		farmSyncing = true
 		M.Config.toggles.farm_tp_method = v
@@ -1999,7 +1909,7 @@ local function buildWindUI()
 		M.saveDebounced()
 		farmSyncing = false
 	end })
-	tweenToggle = TabFarm:Toggle({ Title = M.t("farm_tween_method"), Value = M.getToggle("farm_tween_method", true), Callback = function(v)
+	tweenToggle = TabFarm:Toggle({ Title = M.t("farm_tween_method"), Value = M.getToggle("farm_tween_method", false), Callback = function(v)
 		if farmSyncing then return end
 		farmSyncing = true
 		M.Config.toggles.farm_tween_method = v
