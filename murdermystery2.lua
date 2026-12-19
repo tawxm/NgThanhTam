@@ -357,6 +357,7 @@ local Runtime = {
 	coinTries = {},
 	farmTween = nil,
 	farmTweenBusy = false,
+	farmTweenPart = nil,
 	farmActiveTarget = nil,
 	farmActiveKind = nil,
 	farmMoveConn = nil,
@@ -1299,6 +1300,10 @@ local function stopFarmTween()
 		pcall(function() Runtime.farmTween:Cancel() end)
 		Runtime.farmTween = nil
 	end
+	if Runtime.farmTweenPart and Runtime.farmTweenPart.Parent then
+		pcall(function() Runtime.farmTweenPart.Anchored = false end)
+	end
+	Runtime.farmTweenPart = nil
 	Runtime.farmTweenBusy = false
 	Runtime.farmActiveTarget = nil
 	Runtime.farmActiveKind = nil
@@ -1676,6 +1681,13 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 	end
 	setFarmNoclip(true)
 
+	pcall(function()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.Anchored = true
+	end)
+
+	Runtime.farmTweenPart = hrp
 	Runtime.farmTweenBusy = true
 	Runtime.farmActiveTarget = targetObj
 	Runtime.farmActiveKind = kind or "coin"
@@ -1697,6 +1709,16 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 	tw.Completed:Connect(function()
 		if Runtime.farmTween == tw then
 			Runtime.farmTween = nil
+		end
+		if hrp and hrp.Parent then
+			pcall(function()
+				hrp.Anchored = false
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end)
+		end
+		if Runtime.farmTweenPart == hrp then
+			Runtime.farmTweenPart = nil
 		end
 		if kind == "gun" then
 			grabGunDrop(hrp, targetObj)
