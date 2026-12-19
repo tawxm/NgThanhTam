@@ -355,9 +355,14 @@ local Controls = {}
 local Runtime = {
 	badCoins = {},
 	coinTries = {},
+	coinCache = {},
+	coinContainerRef = nil,
+	coinWatchConns = {},
 	farmTween = nil,
 	farmTweenBusy = false,
 	farmTweenPart = nil,
+	farmVel = nil,
+	farmGyro = nil,
 	farmActiveTarget = nil,
 	farmActiveKind = nil,
 	farmMoveConn = nil,
@@ -535,6 +540,50 @@ local function isInMatch()
 		return false
 	end
 	return true
+end
+
+local function clearCoinWatchers()
+	for _, c in ipairs(Runtime.coinWatchConns) do
+		pcall(function() c:Disconnect() end)
+	end
+	table.clear(Runtime.coinWatchConns)
+	table.clear(Runtime.coinCache)
+	Runtime.coinContainerRef = nil
+end
+
+local function isValidCoinPart(obj)
+	if not obj or not obj:IsA("BasePart") then return false end
+	if obj.Transparency >= 0.98 then return false end
+	if isNearLobby(obj.Position) then return false end
+	return true
+end
+
+local function ensureCoinCache()
+	local container = workspace:FindFirstChild("CoinContainer", true)
+	if not container then
+		if Runtime.coinContainerRef then clearCoinWatchers() end
+		return nil
+	end
+	if Runtime.coinContainerRef ~= container then
+		clearCoinWatchers()
+		Runtime.coinContainerRef = container
+		for _, obj in ipairs(container:GetDescendants()) do
+			if isValidCoinPart(obj) then
+				Runtime.coinCache[obj] = true
+			end
+		end
+		table.insert(Runtime.coinWatchConns, container.DescendantAdded:Connect(function(obj)
+			if isValidCoinPart(obj) then
+				Runtime.coinCache[obj] = true
+			end
+		end))
+		table.insert(Runtime.coinWatchConns, container.DescendantRemoving:Connect(function(obj)
+			Runtime.coinCache[obj] = nil
+			Runtime.badCoins[obj] = nil
+			Runtime.coinTries[obj] = nil
+		end))
+	end
+	return container
 end
 
 do
@@ -1300,6 +1349,11 @@ local function setFarmNoclip(enabled)
 	end
 end
 
+local function cleanupFarmBodyMovers()
+	if Runtime.farmVel then pcall(function() Runtime.farmVel:Destroy() end) Runtime.farmVel = nil end
+	if Runtime.farmGyro then pcall(function() Runtime.farmGyro:Destroy() end) Runtime.farmGyro = nil end
+end
+
 local function stopFarmTween()
 	if Runtime.farmMoveConn then
 		Runtime.farmMoveConn:Disconnect()
@@ -1310,8 +1364,16 @@ local function stopFarmTween()
 		pcall(function() Runtime.farmTween:Cancel() end)
 		Runtime.farmTween = nil
 	end
+	cleanupFarmBodyMovers()
 	if Runtime.farmTweenPart and Runtime.farmTweenPart.Parent then
 		pcall(function() Runtime.farmTweenPart.Anchored = false end)
+	end
+	local char, hum = getChar()
+	if hum then
+		pcall(function()
+			hum.PlatformStand = false
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end)
 	end
 	Runtime.farmTweenPart = nil
 	Runtime.farmTweenBusy = false
@@ -1684,6 +1746,26 @@ local function stepCombat()
 	end
 end
 
+local function ensureFarmBodyMovers(hrp)
+	if not Runtime.farmVel or Runtime.farmVel.Parent ~= hrp then
+		cleanupFarmBodyMovers()
+		local bv = Instance.new("BodyVelocity")
+		bv.Name = "h4xah_FarmVel"
+		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+		bv.Velocity = Vector3.zero
+		bv.Parent = hrp
+		Runtime.farmVel = bv
+
+		local bg = Instance.new("BodyGyro")
+		bg.Name = "h4xah_FarmGyro"
+		bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+		bg.P = 5000
+		bg.CFrame = hrp.CFrame
+		bg.Parent = hrp
+		Runtime.farmGyro = bg
+	end
+end
+
 local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 	if Runtime.farmTween then
 		pcall(function() Runtime.farmTween:Cancel() end)
@@ -1691,13 +1773,24 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 	end
 	setFarmNoclip(true)
 
+	local char, hum = getChar()
 	pcall(function()
+		if hum then
+			hum.PlatformStand = true
+			hum:ChangeState(Enum.HumanoidStateType.Physics)
+		end
+		hrp.Anchored = false
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.AssemblyAngularVelocity = Vector3.zero
-		hrp.Anchored = true
 	end)
+	ensureFarmBodyMovers(hrp)
 
-	Runtime.farmTweenPart = hrp
+	-- Giữ nguyên cao độ gần mục tiêu để không bị ép bay vọt lên trước khi tween
+	local safeGoal = Vector3.new(goalPos.X, math.clamp(goalPos.Y, hrp.Position.Y - 6, goalPos.Y + 2), goalPos.Z)
+	if kind == "coin" then
+		safeGoal = Vector3.new(goalPos.X, goalPos.Y, goalPos.Z)
+	end
+
 	Runtime.farmTweenBusy = true
 	Runtime.farmActiveTarget = targetObj
 	Runtime.farmActiveKind = kind or "coin"
@@ -1706,13 +1799,13 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 	end
 
 	local speed = math.clamp(M.getSlider("tween_speed", 58), 45, 70)
-	local dist = (goalPos - hrp.Position).Magnitude
-	local duration = math.clamp(dist / speed, 0.08, 8)
+	local dist = (safeGoal - hrp.Position).Magnitude
+	local duration = math.clamp(dist / speed, 0.04, 6)
 
 	local tw = TweenService:Create(
 		hrp,
 		TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
-		{ CFrame = CFrame.new(goalPos) }
+		{ CFrame = CFrame.new(safeGoal) }
 	)
 	Runtime.farmTween = tw
 
@@ -1722,13 +1815,9 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 		end
 		if hrp and hrp.Parent then
 			pcall(function()
-				hrp.Anchored = false
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 			end)
-		end
-		if Runtime.farmTweenPart == hrp then
-			Runtime.farmTweenPart = nil
 		end
 		if kind == "gun" and isInMatch() then
 			grabGunDrop(hrp, targetObj)
@@ -1738,10 +1827,37 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 		Runtime.farmActiveKind = nil
 		if kind == "coin" and targetObj and targetObj.Parent and maxTries and (Runtime.coinTries[targetObj] or 0) >= maxTries then
 			Runtime.badCoins[targetObj] = true
+			Runtime.coinCache[targetObj] = nil
 		end
 	end)
 
 	tw:Play()
+end
+
+local function findNearestCoinFast(hrpPos, maxTries)
+	local container = ensureCoinCache()
+	if not container then return nil end
+
+	local bestCoin, bestDist = nil, math.huge
+	for obj in pairs(Runtime.coinCache) do
+		if obj and obj.Parent and obj:IsDescendantOf(container) and not Runtime.badCoins[obj] then
+			if obj.Transparency >= 0.98 then
+				Runtime.coinCache[obj] = nil
+			else
+				local tries = Runtime.coinTries[obj] or 0
+				if tries < maxTries then
+					local d = (obj.Position - hrpPos).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestCoin = obj
+					end
+				end
+			end
+		else
+			Runtime.coinCache[obj] = nil
+		end
+	end
+	return bestCoin
 end
 
 local function stepCoinFarm()
@@ -1815,26 +1931,14 @@ local function stepCoinFarm()
 	end
 
 	if useTween and Runtime.farmTweenBusy and Runtime.farmActiveTarget and Runtime.farmActiveTarget.Parent then
-		return
-	end
-
-	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
-	if not coinContainer then
-		stopFarmTween()
-		return
-	end
-
-	local bestCoin, bestDist = nil, math.huge
-	for _, obj in ipairs(coinContainer:GetChildren()) do
-		if obj:IsA("BasePart") and not Runtime.badCoins[obj] and not isNearLobby(obj.Position) then
-			local tries = Runtime.coinTries[obj] or 0
-			if tries < maxTries then
-				local d = (obj.Position - hrp.Position).Magnitude
-				if d < bestDist then bestDist = d; bestCoin = obj end
-			end
+		if Runtime.farmActiveTarget:IsA("BasePart") and Runtime.farmActiveTarget.Transparency >= 0.98 then
+			stopFarmTween()
+		else
+			return
 		end
 	end
 
+	local bestCoin = findNearestCoinFast(hrp.Position, maxTries)
 	if not bestCoin then
 		stopFarmTween()
 		return
@@ -1847,9 +1951,10 @@ local function stepCoinFarm()
 		pcall(function()
 			hrp.CFrame = CFrame.new(bestCoin.Position)
 		end)
-		task.delay(1.2, function()
+		task.delay(0.8, function()
 			if bestCoin and bestCoin.Parent and (Runtime.coinTries[bestCoin] or 0) >= maxTries then
 				Runtime.badCoins[bestCoin] = true
+				Runtime.coinCache[bestCoin] = nil
 			end
 		end)
 	end
@@ -2182,7 +2287,7 @@ local function buildWindUI()
 	end })
 	TabFarm:Slider({ Title = M.t("tween_speed"), Step = 1, Value = { Min = 45, Max = 70, Default = math.clamp(M.getSlider("tween_speed", 58), 45, 70) }, Callback = function(v) M.setSlider("tween_speed", math.clamp(v, 45, 70)) end })
 	TabFarm:Slider({ Title = M.t("attempts"), Step = 1, Value = { Min = 5, Max = 15, Default = math.clamp(M.getSlider("attempts", 5), 5, 15) }, Callback = function(v) M.setSlider("attempts", math.max(5, v)) end })
-	TabFarm:Button({ Title = M.t("reset_coins"), Callback = function() table.clear(Runtime.badCoins); table.clear(Runtime.coinTries); Runtime.notify("Farm", M.t("reset_coins")) end })
+	TabFarm:Button({ Title = M.t("reset_coins"), Callback = function() table.clear(Runtime.badCoins); table.clear(Runtime.coinTries); clearCoinWatchers(); Runtime.notify("Farm", M.t("reset_coins")) end })
 
 	TabMove:Toggle({ Title = M.t("fly"), Value = M.getToggle("fly", false), Callback = function(v) M.setToggle("fly", v); if not v then stopFly() end end })
 	Controls.noclip = function(v) setNoclip(v) end
@@ -2227,6 +2332,7 @@ end))
 _G.__H4XAH_UNINJECT = function()
 	M.alive = false
 	stopFarmTween()
+	clearCoinWatchers()
 	destroyWindUI()
 	stopFly()
 	clearXRay()
@@ -2270,6 +2376,6 @@ end)
 task.spawn(function()
 	while M.alive do
 		pcall(stepCoinFarm)
-		task.wait(0.35)
+		task.wait(0.12)
 	end
 end)
