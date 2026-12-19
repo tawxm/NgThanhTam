@@ -19,7 +19,7 @@ if not LP then
 end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-print("[h4xah] v10.48 loading...")
+print("[h4xah] v10.49 loading...")
 
 local M = {
 	alive = true,
@@ -303,6 +303,7 @@ do
 			autofarm = "Auto Farm Coins",
 			farm_tp_method = "Teleport method",
 			farm_tween_method = "Tween method",
+			tween_under_floor = "Tween under floor",
 			tween_speed = "Tween Speed",
 			attempts = "Attempts per coin", reset_coins = "Reset coin memory",
 			fly = "Fly (WASD)",
@@ -349,6 +350,7 @@ do
 			autofarm = "Tự cày xu",
 			farm_tp_method = "Teleport method",
 			farm_tween_method = "Tween method",
+			tween_under_floor = "Tween dưới nền sàn",
 			tween_speed = "Tween Speed",
 			attempts = "Số lần thử mỗi xu", reset_coins = "Xóa bộ nhớ xu",
 			fly = "Bay (WASD)",
@@ -408,6 +410,8 @@ local Runtime = {
 	coinTries = {},
 	farmTween = nil,
 	farmTweenBusy = false,
+	farmActiveCoin = nil,
+	farmFloorConn = nil,
 	flying = false,
 	flyVel = nil,
 	flyGyro = nil,
@@ -1570,11 +1574,104 @@ local function stepCombat()
 end
 
 local function stopFarmTween()
+	if Runtime.farmFloorConn then
+		Runtime.farmFloorConn:Disconnect()
+		Runtime.farmFloorConn = nil
+	end
 	if Runtime.farmTween then
 		pcall(function() Runtime.farmTween:Cancel() end)
 		Runtime.farmTween = nil
 	end
 	Runtime.farmTweenBusy = false
+	Runtime.farmActiveCoin = nil
+end
+
+local function getFloorOffsetY(pos, char)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore = { workspace:FindFirstChild("Camera") }
+	if char then table.insert(ignore, char) end
+	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
+	if coinContainer then table.insert(ignore, coinContainer) end
+	params.FilterDescendantsInstances = ignore
+	local ray = workspace:Raycast(pos + Vector3.new(0, 2, 0), Vector3.new(0, -24, 0), params)
+	if ray then
+		local floorY = ray.Position.Y
+		local targetFloorY = floorY - 5.2
+		return targetFloorY - pos.Y
+	end
+	return -5.2
+end
+
+local function startSmoothUnderFloorTween(char, hrp, coin, maxTries)
+	if Runtime.farmFloorConn then
+		Runtime.farmFloorConn:Disconnect()
+		Runtime.farmFloorConn = nil
+	end
+	if Runtime.farmTween then
+		pcall(function() Runtime.farmTween:Cancel() end)
+		Runtime.farmTween = nil
+	end
+
+	Runtime.farmTweenBusy = true
+	Runtime.farmActiveCoin = coin
+	Runtime.coinTries[coin] = (Runtime.coinTries[coin] or 0) + 1
+
+	local useUnderFloor = M.getToggle("tween_under_floor", true)
+	local speed = math.clamp(M.getSlider("tween_speed", 70), 16, 100)
+	local floorOffset = useUnderFloor and getFloorOffsetY(coin.Position, char) or 1.5
+	local goalPos = coin.Position + Vector3.new(0, floorOffset, 0)
+	local startPos = hrp.Position
+	local dist = (goalPos - startPos).Magnitude
+	local duration = math.clamp(dist / speed, 0.08, 10)
+
+	local proxy = Instance.new("CFrameValue")
+	proxy.Value = hrp.CFrame
+
+	local goalCf = CFrame.new(goalPos)
+	local tw = TweenService:Create(proxy, TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Value = goalCf })
+	Runtime.farmTween = tw
+
+	Runtime.farmFloorConn = RunService.Heartbeat:Connect(function()
+		if not M.alive or not M.getToggle("autofarm", false) or not coin or not coin.Parent then
+			stopFarmTween()
+			return
+		end
+		local c, _, h = getChar()
+		if not c or not h then
+			stopFarmTween()
+			return
+		end
+		for _, part in ipairs(c:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.CanCollide = false
+			end
+		end
+		local curFloorOffset = useUnderFloor and getFloorOffsetY(coin.Position, c) or 1.5
+		local liveGoal = CFrame.new(coin.Position + Vector3.new(0, curFloorOffset, 0))
+		local pCf = proxy.Value
+		h.AssemblyLinearVelocity = Vector3.zero
+		h.AssemblyAngularVelocity = Vector3.zero
+		h.CFrame = CFrame.new(pCf.Position) * (liveGoal - liveGoal.Position)
+	end)
+
+	tw.Completed:Connect(function()
+		if Runtime.farmFloorConn then
+			Runtime.farmFloorConn:Disconnect()
+			Runtime.farmFloorConn = nil
+		end
+		proxy:Destroy()
+		if Runtime.farmTween == tw then
+			Runtime.farmTween = nil
+		end
+		Runtime.farmTweenBusy = false
+		Runtime.farmActiveCoin = nil
+		if coin and coin.Parent and (Runtime.coinTries[coin] or 0) >= maxTries then
+			Runtime.badCoins[coin] = true
+		end
+	end)
+
+	tw:Play()
 end
 
 local function stepCoinFarm()
@@ -1589,7 +1686,14 @@ local function stepCoinFarm()
 	local useTp = M.getToggle("farm_tp_method", not useTween)
 	if not useTween and not useTp then useTp = true end
 
-	if useTween and Runtime.farmTweenBusy then return end
+	if useTween then
+		if Runtime.farmTweenBusy and Runtime.farmActiveCoin and Runtime.farmActiveCoin.Parent then
+			return
+		end
+		if Runtime.farmTweenBusy then
+			stopFarmTween()
+		end
+	end
 
 	local maxTries = math.max(3, math.floor(M.getSlider("attempts", 3)))
 	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
@@ -1607,31 +1711,18 @@ local function stepCoinFarm()
 	end
 
 	if bestCoin then
-		Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
-		local goalCf = bestCoin.CFrame + Vector3.new(0, 1.5, 0)
 		if useTween then
-			Runtime.farmTweenBusy = true
-			local speed = math.clamp(M.getSlider("tween_speed", 70), 16, 100)
-			local dist = (goalCf.Position - hrp.Position).Magnitude
-			local duration = math.clamp(dist / speed, 0.04, 8)
-			local info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
-			local tw = TweenService:Create(hrp, info, { CFrame = goalCf })
-			Runtime.farmTween = tw
-			tw.Completed:Connect(function()
-				if Runtime.farmTween == tw then
-					Runtime.farmTween = nil
-				end
-				Runtime.farmTweenBusy = false
-			end)
-			tw:Play()
+			startSmoothUnderFloorTween(char, hrp, bestCoin, maxTries)
 		else
+			Runtime.coinTries[bestCoin] = (Runtime.coinTries[bestCoin] or 0) + 1
+			local goalCf = bestCoin.CFrame + Vector3.new(0, 1.5, 0)
 			pcall(function() hrp.CFrame = goalCf end)
+			task.delay(1.2, function()
+				if bestCoin and bestCoin.Parent and (Runtime.coinTries[bestCoin] or 0) >= maxTries then
+					Runtime.badCoins[bestCoin] = true
+				end
+			end)
 		end
-		task.delay(1.2, function()
-			if bestCoin and bestCoin.Parent and (Runtime.coinTries[bestCoin] or 0) >= maxTries then
-				Runtime.badCoins[bestCoin] = true
-			end
-		end)
 	end
 end
 
@@ -1675,7 +1766,7 @@ local function stepMovement()
 end
 
 local function printDiagnostics()
-	print("=== [h4xah v10.48 Diagnostics] ===")
+	print("=== [h4xah v10.49 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
 	print("CoinContainer:", tostring(workspace:FindFirstChild("CoinContainer", true)))
 	print("GunDrop:", tostring(findGunDrop()))
@@ -1753,8 +1844,8 @@ local function buildFallbackUI()
 	Runtime.fallbackGui = gui
 
 	local frame = new("Frame", {
-		Size = UDim2.fromOffset(250, 260),
-		Position = UDim2.new(0.5, -125, 0.5, -130),
+		Size = UDim2.fromOffset(250, 290),
+		Position = UDim2.new(0.5, -125, 0.5, -145),
 		BackgroundColor3 = Color3.fromRGB(16, 16, 24),
 		BorderSizePixel = 0,
 		Active = true,
@@ -1767,7 +1858,7 @@ local function buildFallbackUI()
 		Font = Enum.Font.Cartoon,
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(180, 155, 255),
-		Text = "h4xah v10.48 (Fallback)",
+		Text = "h4xah v10.49 (Fallback)",
 	}, frame)
 
 	local y = 40
@@ -1798,6 +1889,7 @@ local function buildFallbackUI()
 	addBtn("farm_tween_method", false, function(v)
 		if v then M.Config.toggles.farm_tp_method = false; stopFarmTween() end
 	end)
+	addBtn("tween_under_floor", true)
 	addBtn("auto_grab", false)
 	addBtn("show_fps", false, function(v) setFpsUI(v) end)
 end
@@ -1942,6 +2034,7 @@ local function buildWindUI()
 		M.saveDebounced()
 		farmSyncing = false
 	end })
+	TabFarm:Toggle({ Title = M.t("tween_under_floor"), Value = M.getToggle("tween_under_floor", true), Callback = function(v) M.setToggle("tween_under_floor", v) end })
 	TabFarm:Slider({ Title = M.t("tween_speed"), Step = 1, Value = { Min = 16, Max = 100, Default = math.clamp(M.getSlider("tween_speed", 70), 16, 100) }, Callback = function(v) M.setSlider("tween_speed", v) end })
 	TabFarm:Slider({ Title = M.t("attempts"), Step = 1, Value = { Min = 3, Max = 10, Default = math.clamp(M.getSlider("attempts", 3), 3, 10) }, Callback = function(v) M.setSlider("attempts", v) end })
 	TabFarm:Button({ Title = M.t("reset_coins"), Callback = function() table.clear(Runtime.badCoins); table.clear(Runtime.coinTries); Runtime.notify("Farm", M.t("reset_coins")) end })
