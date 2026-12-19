@@ -493,11 +493,38 @@ local function isNearLobby(pos)
 	local lobby = findLobbyPart()
 	if lobby then
 		local lPos = lobby:IsA("Model") and lobby:GetPivot().Position or lobby.Position
-		if (pos - lPos).Magnitude < 55 then
+		if (pos - lPos).Magnitude < 65 then
 			return true
 		end
 	end
 	return false
+end
+
+local function hasAliveCombatantInMatch()
+	local roles = M.roleCache
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP then
+			local _, _, hrp = getChar(plr)
+			if hrp and not isNearLobby(hrp.Position) then
+				local r = roles[plr]
+				if r == "Murderer" or r == "Sheriff" or r == "Hero" then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function getMatchCoinContainer()
+	local container = workspace:FindFirstChild("CoinContainer", true)
+	if not container then return nil end
+	for _, obj in ipairs(container:GetChildren()) do
+		if obj:IsA("BasePart") and not isNearLobby(obj.Position) then
+			return container
+		end
+	end
+	return nil
 end
 
 local function isPlayerInMatch(plr)
@@ -509,27 +536,30 @@ local function isPlayerInMatch(plr)
 	return true
 end
 
-local function hasAliveRoleInMatch()
-	local roles = M.roleCache
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP and isPlayerInMatch(plr) then
-			local r = roles[plr]
-			if r == "Murderer" or r == "Sheriff" or r == "Hero" then
-				return true
-			end
+local function isInMatch()
+	local char, _, hrp = getChar(LP)
+	if not char or not hrp then return false end
+	if not isPlayerInMatch(LP) then return false end
+
+	-- Phải có map/coin thật ngoài sảnh VÀ (bản thân có role/tool trận HOẶC có Murderer/Sheriff thật đang ở ngoài sảnh)
+	local container = getMatchCoinContainer()
+	if not container then return false end
+
+	local myRole = M.roleCache[LP]
+	if myRole == "Murderer" or myRole == "Sheriff" or myRole == "Hero" then
+		return true
+	end
+
+	local hasToolInChar = false
+	for _, item in ipairs(char:GetChildren()) do
+		if item:IsA("Tool") and (containsAny(item.Name, SHERIFF_KEYS) or containsAny(item.Name, MURDERER_KEYS)) then
+			hasToolInChar = true
+			break
 		end
 	end
-	return false
-end
+	if hasToolInChar then return true end
 
-local function isInMatch()
-	if not isPlayerInMatch(LP) then return false end
-	local container = workspace:FindFirstChild("CoinContainer", true)
-	if not container then return false end
-	if not hasAliveRoleInMatch() and not Runtime.roundActive then
-		return false
-	end
-	return true
+	return hasAliveCombatantInMatch()
 end
 
 do
@@ -1220,6 +1250,7 @@ local function findGunDrop()
 end
 
 local function grabGunDrop(hrp, gunObj)
+	if not isInMatch() then return end
 	local touchFn = executor("firetouchinterest")
 	if touchFn and gunObj then
 		pcall(function()
@@ -1242,7 +1273,7 @@ local function tpToGunAndBack()
 	if not isInMatch() then return end
 	local char, _, hrp = getChar()
 	local gun, gunPos = findGunDrop()
-	if not char or not hrp or not gun or not gunPos then return end
+	if not char or not hrp or not gun or not gunPos or isNearLobby(gunPos) then return end
 	local oldCf = hrp.CFrame
 	pcall(function() hrp.CFrame = CFrame.new(gunPos + Vector3.new(0, 2, 0)) end)
 	grabGunDrop(hrp, gun)
@@ -1272,7 +1303,7 @@ local function setFarmNoclip(enabled)
 		if Runtime.farmMoveConn then return end
 		Runtime.farmNoclipActive = true
 		Runtime.farmMoveConn = RunService.Stepped:Connect(function()
-			if not M.alive or not Runtime.farmNoclipActive then return end
+			if not M.alive or not Runtime.farmNoclipActive or not isInMatch() then return end
 			local char = LP.Character
 			if not char then return end
 			for _, part in ipairs(char:GetDescendants()) do
@@ -1675,6 +1706,10 @@ local function stepCombat()
 end
 
 local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
+	if not isInMatch() then
+		stopFarmTween()
+		return
+	end
 	if Runtime.farmTween then
 		pcall(function() Runtime.farmTween:Cancel() end)
 		Runtime.farmTween = nil
@@ -1720,7 +1755,7 @@ local function startTweenServiceToPos(hrp, targetObj, goalPos, maxTries, kind)
 		if Runtime.farmTweenPart == hrp then
 			Runtime.farmTweenPart = nil
 		end
-		if kind == "gun" then
+		if kind == "gun" and isInMatch() then
 			grabGunDrop(hrp, targetObj)
 		end
 		Runtime.farmTweenBusy = false
@@ -1808,7 +1843,7 @@ local function stepCoinFarm()
 		return
 	end
 
-	local coinContainer = workspace:FindFirstChild("CoinContainer", true)
+	local coinContainer = getMatchCoinContainer()
 	if not coinContainer then
 		stopFarmTween()
 		return
@@ -1888,7 +1923,8 @@ end
 local function printDiagnostics()
 	print("=== [h4xah v10.49 Diagnostics] ===")
 	print("PlaceId:", game.PlaceId, "JobId:", game.JobId)
-	print("CoinContainer:", tostring(workspace:FindFirstChild("CoinContainer", true)))
+	print("InMatch:", tostring(isInMatch()))
+	print("CoinContainer:", tostring(getMatchCoinContainer()))
 	print("GunDrop:", tostring(findGunDrop()))
 	for _, plr in ipairs(Players:GetPlayers()) do
 		print("Role:", plr.Name, "->", M.getRole(plr))
