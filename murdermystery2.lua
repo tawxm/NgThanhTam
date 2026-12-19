@@ -274,7 +274,7 @@ end
 do
 	local PACK = {
 		tab_visual = "Visual", tab_combat = "Combat", tab_teleport = "Teleport",
-		tab_hvh = "HVH", tab_farm = "Farm", tab_move = "Movement", tab_misc = "Misc",
+		tab_fling = "Fling", tab_hvh = "HVH", tab_farm = "Farm", tab_move = "Movement", tab_misc = "Misc",
 		show_fps = "Show FPS & Ping",
 		esp_players = "Player ESP",
 		esp_tags = "Name Tags",
@@ -297,6 +297,13 @@ do
 		melee_range = "Melee / Aura Range", melee_cd = "Stab Delay",
 		tp_gun = "Teleport to gun and back", tp_murd = "Teleport to Murderer", tp_sher = "Teleport to Sheriff",
 		tp_lobby = "Teleport to Lobby",
+		fling_murd = "Fling Murderer",
+		fling_sher = "Fling Sheriff / Hero",
+		fling_nearest = "Fling Nearest Player",
+		fling_aura = "Fling Aura",
+		fling_return = "Auto Return After Fling",
+		fling_safe = "Safe Fling (Anti Self-Launch)",
+		fling_power = "Fling Power",
 		anti_fling = "Anti-Fling",
 		anti_void = "Anti-Void",
 		hb_size = "Hitbox Size (1-20x)", remove_hb = "Remove hitboxes", diag = "Diagnostics (F9)",
@@ -358,6 +365,8 @@ local Runtime = {
 	farmActiveCoin = nil,
 	farmMoveConn = nil,
 	farmNoclipActive = false,
+	flingBusy = false,
+	lastFlingAura = 0,
 	flying = false,
 	flyVel = nil,
 	flyGyro = nil,
@@ -461,22 +470,39 @@ local function getChar(plr)
 end
 
 local function findLobbyPart()
-	local exact = workspace:FindFirstChild("Lobby", true)
-	if exact then
-		if exact:IsA("BasePart") then return exact end
-		if exact:IsA("Model") then
-			return exact.PrimaryPart or exact:FindFirstChildWhichIsA("BasePart", true)
+	local spawnLoc = workspace:FindFirstChildOfClass("SpawnLocation")
+	if spawnLoc then return spawnLoc end
+
+	for _, name in ipairs({ "LobbySpawn", "Lobby", "Spawn", "LobbyPart" }) do
+		local found = workspace:FindFirstChild(name, true)
+		if found then
+			if found:IsA("BasePart") then return found end
+			if found:IsA("Model") then
+				return found.PrimaryPart or found:FindFirstChildWhichIsA("BasePart", true)
+			end
 		end
 	end
+
 	for _, obj in ipairs(workspace:GetDescendants()) do
 		if obj:IsA("BasePart") then
 			local low = string.lower(obj.Name)
-			if low == "lobbyspawn" or low:find("lobby", 1, true) then
+			if low:find("lobby", 1, true) or low:find("spawn", 1, true) then
 				return obj
 			end
 		end
 	end
 	return nil
+end
+
+local function hasActiveCoins()
+	local container = workspace:FindFirstChild("CoinContainer", true)
+	if not container then return false end
+	for _, obj in ipairs(container:GetChildren()) do
+		if obj:IsA("BasePart") then
+			return true
+		end
+	end
+	return false
 end
 
 local function isPlayerInMatch(plr)
@@ -485,7 +511,7 @@ local function isPlayerInMatch(plr)
 	local y = hrp.Position.Y
 	if y < -120 or y > 600 then return false end
 	local lobby = findLobbyPart()
-	if lobby and (hrp.Position - lobby.Position).Magnitude < 35 then
+	if lobby and (hrp.Position - lobby.Position).Magnitude < 42 then
 		return false
 	end
 	return true
@@ -493,9 +519,10 @@ end
 
 local function isInMatch()
 	if not isPlayerInMatch(LP) then return false end
+	if hasActiveCoins() then return true end
 	local roles = M.roleCache
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if roles[plr] == "Murderer" and getChar(plr) then
+		if plr ~= LP and roles[plr] == "Murderer" and getChar(plr) then
 			return true
 		end
 	end
@@ -1213,30 +1240,159 @@ local function tpToRole(roleName)
 	Runtime.notify("Teleport", roleName .. " not found")
 end
 
+local function stopFarmTween()
+	if Runtime.farmMoveConn then
+		Runtime.farmMoveConn:Disconnect()
+		Runtime.farmMoveConn = nil
+	end
+	Runtime.farmNoclipActive = false
+	if Runtime.farmTween then
+		pcall(function() Runtime.farmTween:Cancel() end)
+		Runtime.farmTween = nil
+	end
+	Runtime.farmTweenBusy = false
+	Runtime.farmActiveCoin = nil
+end
+
 local function tpToLobby()
-	local char, _, hrp = getChar()
-	if not char or not hrp then return end
+	local char, hum, hrp = getChar()
+	if not char or not hum or not hrp then return end
+
+	stopFarmTween()
+	stopFly()
+	setNoclip(false)
+
+	local targetCf = nil
 	local lobby = findLobbyPart()
 	if lobby then
-		pcall(function()
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
-			hrp.CFrame = lobby.CFrame + Vector3.new(0, 4, 0)
-		end)
-		Runtime.notify("Teleport", "Teleported to Lobby")
+		local baseCf = lobby:IsA("Model") and lobby:GetPivot() or lobby.CFrame
+		targetCf = baseCf + Vector3.new(0, 5, 0)
+	end
+
+	pcall(function()
+		hum.Sit = false
+		hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.AssemblyLinearVelocity = Vector3.zero
+				part.AssemblyAngularVelocity = Vector3.zero
+				part.CanCollide = true
+			end
+		end
+		if targetCf then
+			char:PivotTo(targetCf)
+			hrp.CFrame = targetCf
+			Runtime.notify("Teleport", "Teleported to Lobby")
+		else
+			LP:LoadCharacter()
+			Runtime.notify("Teleport", "Respawned to Lobby")
+		end
+	end)
+
+	if M.getToggle("noclip", false) then
+		setNoclip(true)
+	end
+end
+
+local function flingPlayer(targetPlr)
+	if Runtime.flingBusy then return end
+	local char, hum, hrp = getChar()
+	local tChar, _, tHrp = getChar(targetPlr)
+	if not char or not hum or not hrp or not tChar or not tHrp then
+		Runtime.notify("Fling", "Target not available")
 		return
 	end
-	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
-	if spawn then
-		pcall(function()
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
-			hrp.CFrame = spawn.CFrame + Vector3.new(0, 4, 0)
-		end)
-		Runtime.notify("Teleport", "Teleported to Spawn")
-		return
+
+	Runtime.flingBusy = true
+	local returnCf = hrp.CFrame
+	local power = math.clamp(M.getSlider("fling_power", 95), 35, 220)
+	local autoReturn = M.getToggle("fling_return", true)
+	local safeFling = M.getToggle("fling_safe", true)
+
+	local bv = Instance.new("BodyVelocity")
+	bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+	bv.Parent = hrp
+
+	local bav = Instance.new("BodyAngularVelocity")
+	bav.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+	bav.AngularVelocity = Vector3.new(0, power * 1.4, 0)
+	bav.Parent = hrp
+
+	local t0 = os.clock()
+	while M.alive and (os.clock() - t0 < 0.75) do
+		local c2, _, h2 = getChar()
+		local tc2, _, th2 = getChar(targetPlr)
+		if not c2 or not h2 or not tc2 or not th2 then break end
+		for _, p in ipairs(c2:GetDescendants()) do
+			if p:IsA("BasePart") then p.CanCollide = false end
+		end
+		local dir = (th2.Position - h2.Position)
+		local unit = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, -1)
+		h2.CFrame = CFrame.new(th2.Position + th2.AssemblyLinearVelocity * 0.08)
+		bv.Velocity = unit * power + Vector3.new(0, power * 0.65, 0)
+		task.wait(0.03)
 	end
-	Runtime.notify("Teleport", "Lobby not found")
+
+	pcall(function() bv:Destroy() end)
+	pcall(function() bav:Destroy() end)
+
+	if autoReturn then
+		local c2, _, h2 = getChar()
+		if c2 and h2 then
+			pcall(function()
+				h2.AssemblyLinearVelocity = Vector3.zero
+				h2.AssemblyAngularVelocity = Vector3.zero
+				h2.CFrame = returnCf + Vector3.new(0, 2, 0)
+			end)
+		end
+	end
+
+	if safeFling then
+		local c2, _, h2 = getChar()
+		if c2 and h2 then
+			pcall(function()
+				h2.AssemblyLinearVelocity = Vector3.zero
+				h2.AssemblyAngularVelocity = Vector3.zero
+			end)
+		end
+	end
+
+	Runtime.flingBusy = false
+	Runtime.notify("Fling", "Flung " .. targetPlr.Name)
+end
+
+local function flingByRole(roleName)
+	local roles = M.refreshRoles(false)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP and roles[plr] == roleName and getChar(plr) then
+			task.spawn(flingPlayer, plr)
+			return
+		end
+	end
+	Runtime.notify("Fling", roleName .. " not found")
+end
+
+local function flingNearest()
+	local _, _, myHrp = getChar()
+	if not myHrp then return end
+	local best, bestDist = nil, math.huge
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP and isPlayerInMatch(plr) then
+			local _, _, tHrp = getChar(plr)
+			if tHrp then
+				local d = (tHrp.Position - myHrp.Position).Magnitude
+				if d < bestDist then
+					bestDist = d
+					best = plr
+				end
+			end
+		end
+	end
+	if best then
+		task.spawn(flingPlayer, best)
+	else
+		Runtime.notify("Fling", "No target nearby")
+	end
 end
 
 local function serverHop()
@@ -1376,6 +1532,7 @@ local function throwKnifeAtTarget(char, hum, hrp, knife, target, pred)
 end
 
 local function stepCombat()
+	local inMatch = isInMatch()
 	local mode = string.gsub(string.lower(tostring(M.Config.killauraMode or "medium")), "%s+", "")
 	local roles = M.refreshRoles(false)
 	local myRole = roles[LP] or "Innocent"
@@ -1489,7 +1646,7 @@ local function stepCombat()
 		end
 	end
 
-	if knife and M.getToggle("auto_throw", false) and isInMatch() and (os.clock() - Runtime.lastThrow >= 1.1) then
+	if knife and M.getToggle("auto_throw", false) and inMatch and (os.clock() - Runtime.lastThrow >= 1.1) then
 		local throwRange = math.max(M.getSlider("melee_range", 18) * 3.5, 65)
 		local target = getKnifeThrowTarget(hrp, roles, throwRange)
 		if target then
@@ -1498,7 +1655,7 @@ local function stepCombat()
 		end
 	end
 
-	if myRole == "Innocent" and M.getToggle("auto_grab", false) and isInMatch() and os.clock() - Runtime.lastGrab >= 0.35 then
+	if inMatch and myRole ~= "Murderer" and M.getToggle("auto_grab", false) and os.clock() - Runtime.lastGrab >= 0.35 then
 		local gunDrop = findGunDrop()
 		if gunDrop and gunDrop:IsA("BasePart") then
 			Runtime.lastGrab = os.clock()
@@ -1516,7 +1673,7 @@ local function stepCombat()
 		end
 	end
 
-	if M.getToggle("murder_evade", false) and isInMatch() and os.clock() - Runtime.lastEvade >= 0.85 then
+	if M.getToggle("murder_evade", false) and inMatch and os.clock() - Runtime.lastEvade >= 0.85 then
 		local nearMurdHrp = nil
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= LP and roles[plr] == "Murderer" then
@@ -1560,6 +1717,19 @@ local function stepCombat()
 			end
 		end
 	end
+
+	if inMatch and M.getToggle("fling_aura", false) and not Runtime.flingBusy and (os.clock() - Runtime.lastFlingAura >= 1.4) then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LP and isPlayerInMatch(plr) then
+				local _, _, tHrp = getChar(plr)
+				if tHrp and (tHrp.Position - hrp.Position).Magnitude <= 14 then
+					Runtime.lastFlingAura = os.clock()
+					task.spawn(flingPlayer, plr)
+					break
+				end
+			end
+		end
+	end
 end
 
 local function setFarmNoclip(enabled)
@@ -1583,16 +1753,6 @@ local function setFarmNoclip(enabled)
 			Runtime.farmMoveConn = nil
 		end
 	end
-end
-
-local function stopFarmTween()
-	setFarmNoclip(false)
-	if Runtime.farmTween then
-		pcall(function() Runtime.farmTween:Cancel() end)
-		Runtime.farmTween = nil
-	end
-	Runtime.farmTweenBusy = false
-	Runtime.farmActiveCoin = nil
 end
 
 local function startSmoothCoinTween(char, hrp, coin, maxTries)
@@ -1905,6 +2065,7 @@ local function buildWindUI()
 	local TabVisual = Window:Tab({ Title = M.t("tab_visual"), Icon = "eye" })
 	local TabCombat = Window:Tab({ Title = M.t("tab_combat"), Icon = "swords" })
 	local TabTeleport = Window:Tab({ Title = M.t("tab_teleport"), Icon = "map-pin" })
+	local TabFling = Window:Tab({ Title = M.t("tab_fling"), Icon = "zap" })
 	local TabHVH = Window:Tab({ Title = M.t("tab_hvh"), Icon = "flame" })
 	local TabFarm = Window:Tab({ Title = M.t("tab_farm"), Icon = "coins" })
 	local TabMove = Window:Tab({ Title = M.t("tab_move"), Icon = "wind" })
@@ -1949,6 +2110,23 @@ local function buildWindUI()
 	TabTeleport:Button({ Title = M.t("tp_murd"), Callback = function() tpToRole("Murderer") end })
 	TabTeleport:Button({ Title = M.t("tp_sher"), Callback = function() tpToRole("Sheriff") end })
 	TabTeleport:Button({ Title = M.t("tp_lobby"), Callback = tpToLobby })
+
+	TabFling:Button({ Title = M.t("fling_murd"), Callback = function() flingByRole("Murderer") end })
+	TabFling:Button({ Title = M.t("fling_sher"), Callback = function()
+		local roles = M.refreshRoles(false)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LP and (roles[plr] == "Sheriff" or roles[plr] == "Hero") and getChar(plr) then
+				task.spawn(flingPlayer, plr)
+				return
+			end
+		end
+		Runtime.notify("Fling", "Sheriff / Hero not found")
+	end })
+	TabFling:Button({ Title = M.t("fling_nearest"), Callback = flingNearest })
+	TabFling:Toggle({ Title = M.t("fling_aura"), Value = M.getToggle("fling_aura", false), Callback = function(v) M.setToggle("fling_aura", v) end })
+	TabFling:Toggle({ Title = M.t("fling_return"), Value = M.getToggle("fling_return", true), Callback = function(v) M.setToggle("fling_return", v) end })
+	TabFling:Toggle({ Title = M.t("fling_safe"), Value = M.getToggle("fling_safe", true), Callback = function(v) M.setToggle("fling_safe", v) end })
+	TabFling:Slider({ Title = M.t("fling_power"), Step = 5, Value = { Min = 35, Max = 220, Default = math.clamp(M.getSlider("fling_power", 95), 35, 220) }, Callback = function(v) M.setSlider("fling_power", v) end })
 
 	Controls.anti_fling = function(v) setAntiFling(v) end
 	Controls.anti_void = function(v) setAntiVoid(v) end
