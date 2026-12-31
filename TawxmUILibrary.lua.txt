@@ -1,0 +1,590 @@
+local Tawxm = {}
+Tawxm.__index = Tawxm
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local Player = Players.LocalPlayer
+local Theme = {
+    Accent = Color3.fromRGB(255, 105, 205),
+    Accent2 = Color3.fromRGB(105, 220, 255),
+    Text = Color3.fromRGB(245, 245, 255),
+    SubText = Color3.fromRGB(190, 195, 215),
+    Glass = Color3.fromRGB(30, 35, 55),
+    Stroke = Color3.fromRGB(220, 230, 255),
+    On = Color3.fromRGB(255, 105, 205),
+    Off = Color3.fromRGB(95, 105, 130)
+}
+
+local function New(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props or {}) do obj[k] = v end
+    obj.Parent = parent
+    return obj
+end
+
+local function Corner(parent, radius)
+    New("UICorner", {CornerRadius = UDim.new(0, radius or 12)}, parent)
+end
+
+local function Stroke(parent, color, transparency, thickness)
+    return New("UIStroke", {
+        Color = color or Theme.Stroke,
+        Transparency = transparency or 0.55,
+        Thickness = thickness or 1
+    }, parent)
+end
+
+local function Tween(obj, time, props)
+    local t = TweenService:Create(obj, TweenInfo.new(time, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), props)
+    t:Play()
+    return t
+end
+
+local function Label(parent, text, size, color, bold)
+    return New("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = text or "",
+        Font = bold and Enum.Font.GothamSemibold or Enum.Font.Gotham,
+        TextSize = size or 14,
+        TextColor3 = color or Theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Size = UDim2.new(1, 0, 1, 0)
+    }, parent)
+end
+
+local function Glass(parent, size, position, radius, transparency)
+    local f = New("Frame", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = Theme.Glass,
+        BackgroundTransparency = transparency or 0.2,
+        BorderSizePixel = 0
+    }, parent)
+    Corner(f, radius or 14)
+    Stroke(f, Theme.Stroke, 0.68, 1)
+    New("UIGradient", {
+        Rotation = 35,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(80, 95, 130)),
+            ColorSequenceKeypoint.new(0.45, Theme.Glass),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(45, 30, 65))
+        }),
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.15),
+            NumberSequenceKeypoint.new(1, 0.5)
+        })
+    }, f)
+    return f
+end
+
+function Tawxm.new(config)
+    config = config or {}
+    local self = setmetatable({}, Tawxm)
+    self.Title = config.Title or "Tawxm Hub"
+    self.Subtitle = config.Subtitle or "by NgThanhTam"
+    self.Size = config.Size or UDim2.fromOffset(780, 490)
+    self.Minimized = false
+    self.Tabs = {}
+    self.SelectedTab = nil
+    self.Flags = {}
+    self.Callbacks = {}
+    self.Open = true
+
+    if config.Accent then Theme.Accent = config.Accent end
+    if config.Accent2 then Theme.Accent2 = config.Accent2 end
+
+    local parent
+    if typeof(gethui) == "function" then
+        local ok, result = pcall(gethui)
+        if ok then parent = result end
+    end
+    parent = parent or Player:WaitForChild("PlayerGui")
+
+    local gui = New("ScreenGui", {
+        Name = "TawxmGlassUI",
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    }, parent)
+    self.Gui = gui
+
+    local blur = Lighting:FindFirstChild("TawxmGlassBlur")
+    if not blur then
+        blur = New("BlurEffect", {Name = "TawxmGlassBlur", Size = config.Blur or 12}, Lighting)
+    end
+    self.Blur = blur
+
+    local shade = New("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.55,
+        BorderSizePixel = 0
+    }, gui)
+    self.Shade = shade
+
+    local scale = New("UIScale", {Scale = 1}, gui)
+    self.Scale = scale
+    local root = Glass(gui, self.Size, UDim2.new(0.5, -self.Size.X.Offset/2, 0.5, -self.Size.Y.Offset/2), 22, 0.12)
+    root.Name = "MainWindow"
+    root.ClipsDescendants = true
+    self.Root = root
+
+    local sizeConstraint = New("UISizeConstraint", {
+        MinSize = Vector2.new(320, 260),
+        MaxSize = Vector2.new(1000, 700)
+    }, root)
+
+    local top = New("Frame", {
+        Size = UDim2.new(1, 0, 0, 82),
+        BackgroundTransparency = 1
+    }, root)
+    local title = Label(top, self.Title, 25, Theme.Text, true)
+    title.Position = UDim2.fromOffset(25, 9)
+    title.Size = UDim2.new(0.65, 0, 0, 35)
+    local subtitle = Label(top, self.Subtitle, 12, Theme.SubText, false)
+    subtitle.Position = UDim2.fromOffset(27, 43)
+    subtitle.Size = UDim2.new(0.7, 0, 0, 22)
+
+    local close = New("TextButton", {
+        Size = UDim2.fromOffset(34, 30),
+        Position = UDim2.new(1, -48, 0, 18),
+        Text = "×",
+        TextSize = 23,
+        Font = Enum.Font.Gotham,
+        TextColor3 = Theme.Text,
+        BackgroundColor3 = Theme.Glass,
+        BackgroundTransparency = 0.25,
+        AutoButtonColor = false
+    }, top)
+    Corner(close, 10)
+    Stroke(close, Theme.Stroke, 0.65)
+    close.MouseButton1Click:Connect(function()
+        self:Destroy()
+    end)
+
+    local minimize = New("TextButton", {
+        Size = UDim2.fromOffset(34, 30),
+        Position = UDim2.new(1, -88, 0, 18),
+        Text = "—",
+        TextSize = 18,
+        Font = Enum.Font.Gotham,
+        TextColor3 = Theme.Text,
+        BackgroundColor3 = Theme.Glass,
+        BackgroundTransparency = 0.25,
+        AutoButtonColor = false
+    }, top)
+    Corner(minimize, 10)
+    Stroke(minimize, Theme.Stroke, 0.65)
+    minimize.MouseButton1Click:Connect(function()
+        self.Minimized = not self.Minimized
+        Tween(root, 0.25, {Size = self.Minimized and UDim2.new(self.Size.X.Scale, self.Size.X.Offset, 0, 82) or self.Size})
+        self.Body.Visible = not self.Minimized
+    end)
+
+    local body = New("Frame", {
+        Name = "Body",
+        Position = UDim2.fromOffset(0, 82),
+        Size = UDim2.new(1, 0, 1, -82),
+        BackgroundTransparency = 1
+    }, root)
+    self.Body = body
+
+    local sidebar = Glass(body, UDim2.new(0, 205, 1, -14), UDim2.fromOffset(10, 2), 16, 0.3)
+    self.Sidebar = sidebar
+    local profile = New("Frame", {
+        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.new(1, -24, 0, 65),
+        BackgroundColor3 = Theme.Glass,
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0
+    }, sidebar)
+    Corner(profile, 14)
+    Stroke(profile, Theme.Stroke, 0.7)
+    local avatar = New("ImageLabel", {
+        Size = UDim2.fromOffset(43, 43),
+        Position = UDim2.fromOffset(10, 11),
+        BackgroundColor3 = Theme.Off,
+        BackgroundTransparency = 0.2,
+        Image = "rbxthumb://type=AvatarHeadShot&id=" .. Player.UserId .. "&w=150&h=150"
+    }, profile)
+    Corner(avatar, 22)
+    local playerName = Label(profile, config.ProfileName or Player.DisplayName, 12, Theme.Text, true)
+    playerName.Position = UDim2.fromOffset(61, 9)
+    playerName.Size = UDim2.new(1, -67, 0, 20)
+    local plan = Label(profile, config.ProfileTag or "Tawxm UI Library", 10, Theme.SubText, false)
+    plan.Position = UDim2.fromOffset(61, 31)
+    plan.Size = UDim2.new(1, -67, 0, 20)
+
+    local tabList = New("ScrollingFrame", {
+        Position = UDim2.fromOffset(10, 88),
+        Size = UDim2.new(1, -20, 1, -98),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = Theme.Accent,
+        CanvasSize = UDim2.new()
+    }, sidebar)
+    New("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, tabList)
+    self.TabList = tabList
+
+    local content = Glass(body, UDim2.new(1, -235, 1, -14), UDim2.new(0, 225, 0, 2), 16, 0.25)
+    self.Content = content
+
+    local contentTitle = Label(content, "Home", 22, Theme.Text, true)
+    contentTitle.Position = UDim2.fromOffset(20, 12)
+    contentTitle.Size = UDim2.new(1, -40, 0, 35)
+    self.ContentTitle = contentTitle
+
+    local page = New("ScrollingFrame", {
+        Position = UDim2.fromOffset(15, 55),
+        Size = UDim2.new(1, -30, 1, -68),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = Theme.Accent,
+        CanvasSize = UDim2.new()
+    }, content)
+    New("UIListLayout", {Padding = UDim.new(0, 9), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+    self.Page = page
+
+    local dragging, dragInput, dragStart, startPos
+    top.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = root.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    top.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input == dragInput then
+            local delta = input.Position - dragStart
+            root.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+
+    local function responsive()
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local viewport = camera.ViewportSize
+        local factor = math.min(1, (viewport.X - 20) / self.Size.X.Offset, (viewport.Y - 20) / self.Size.Y.Offset)
+        scale.Scale = math.max(0.55, factor)
+    end
+    responsive()
+    workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(responsive)
+    if workspace.CurrentCamera then workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(responsive) end
+
+    self:Notify("Tawxm UI loaded", "Library initialized", 2)
+    return self
+end
+
+function Tawxm:Notify(title, message, duration)
+    local note = Glass(self.Gui, UDim2.fromOffset(280, 68), UDim2.new(1, -300, 1, 20), 14, 0.12)
+    local t = Label(note, title, 14, Theme.Text, true)
+    t.Position = UDim2.fromOffset(14, 8)
+    t.Size = UDim2.new(1, -28, 0, 22)
+    local m = Label(note, message, 11, Theme.SubText, false)
+    m.Position = UDim2.fromOffset(14, 31)
+    m.Size = UDim2.new(1, -28, 0, 20)
+    Tween(note, 0.3, {Position = UDim2.new(1, -300, 1, -90)})
+    task.delay(duration or 3, function()
+        if note.Parent then
+            Tween(note, 0.25, {Position = UDim2.new(1, -300, 1, 20)})
+            task.wait(0.3)
+            note:Destroy()
+        end
+    end)
+end
+
+function Tawxm:AddWindow(title)
+    self:Notify("Window", title or "New window", 2)
+    return self
+end
+
+function Tawxm:AddTab(config)
+    config = config or {}
+    local tab = {Title = config.Title or "Tab", Sections = {}, Library = self}
+    local button = New("TextButton", {
+        Size = UDim2.new(1, 0, 0, 43),
+        Text = (config.Icon and config.Icon ~= "" and config.Icon .. "   " or "") .. tab.Title,
+        TextSize = 14,
+        Font = Enum.Font.GothamSemibold,
+        TextColor3 = Theme.Text,
+        BackgroundColor3 = Theme.Glass,
+        BackgroundTransparency = 0.35,
+        AutoButtonColor = false
+    }, self.TabList)
+    Corner(button, 13)
+    local outline = Stroke(button, Theme.Stroke, 0.8)
+    local page = New("Frame", {
+        Name = tab.Title,
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        Visible = false
+    }, self.Page)
+    New("UIListLayout", {Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+    tab.Button, tab.Page = button, page
+
+    button.MouseButton1Click:Connect(function()
+        for _, other in ipairs(self.Tabs) do
+            other.Page.Visible = false
+            Tween(other.Button, 0.18, {BackgroundTransparency = 0.35})
+        end
+        page.Visible = true
+        self.SelectedTab = tab
+        self.ContentTitle.Text = tab.Title
+        Tween(button, 0.18, {BackgroundTransparency = 0.08})
+        outline.Color = Theme.Accent
+        outline.Transparency = 0.15
+    end)
+
+    function tab:AddSection(name)
+        local section = {Tab = tab, Name = name or "Section"}
+        local box = Glass(page, UDim2.new(1, 0, 0, 0), UDim2.new(), 13, 0.35)
+        box.AutomaticSize = Enum.AutomaticSize.Y
+        box.Size = UDim2.new(1, 0, 0, 0)
+        local pad = New("UIPadding", {
+            PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12),
+            PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12)
+        }, box)
+        local layout = New("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, box)
+        local heading = Label(box, section.Name:upper(), 11, Theme.SubText, true)
+        heading.Size = UDim2.new(1, 0, 0, 20)
+        section.Box = box
+
+        function section:AddToggle(config)
+            config = config or {}
+            local value = config.Value == true
+            local row = New("Frame", {
+                Size = UDim2.new(1, 0, 0, config.Desc and 54 or 42),
+                BackgroundColor3 = Theme.Glass,
+                BackgroundTransparency = 0.2,
+                BorderSizePixel = 0
+            }, box)
+            Corner(row, 11)
+            Stroke(row, Theme.Stroke, 0.82)
+            local name = Label(row, config.Title or "Toggle", 13, Theme.Text, true)
+            name.Position = UDim2.fromOffset(10, 5)
+            name.Size = UDim2.new(1, -75, 0, 22)
+            if config.Desc then
+                local desc = Label(row, config.Desc, 10, Theme.SubText, false)
+                desc.Position = UDim2.fromOffset(10, 27)
+                desc.Size = UDim2.new(1, -75, 0, 18)
+            end
+            local track = New("Frame", {
+                Size = UDim2.fromOffset(42, 23),
+                Position = UDim2.new(1, -53, 0.5, -11),
+                BackgroundColor3 = value and Theme.Accent or Theme.Off,
+                BorderSizePixel = 0
+            }, row)
+            Corner(track, 15)
+            local knob = New("Frame", {
+                Size = UDim2.fromOffset(17, 17),
+                Position = value and UDim2.new(1, -20, 0, 3) or UDim2.fromOffset(3, 3),
+                BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+                BorderSizePixel = 0
+            }, track)
+            Corner(knob, 10)
+            local click = New("TextButton", {
+                Size = UDim2.fromScale(1, 1),
+                BackgroundTransparency = 1,
+                Text = ""
+            }, row)
+            local function set(v, callback)
+                value = v
+                Tween(track, 0.18, {BackgroundColor3 = value and Theme.Accent or Theme.Off})
+                Tween(knob, 0.18, {Position = value and UDim2.new(1, -20, 0, 3) or UDim2.fromOffset(3, 3)})
+                self.Library.Flags[config.Flag or config.Title] = value
+                if callback then callback(value) end
+            end
+            click.MouseButton1Click:Connect(function() set(not value, config.Callback) end)
+            self.Library.Flags[config.Flag or config.Title] = value
+            return {Set = function(_, v) set(v, config.Callback) end, Get = function() return value end}
+        end
+
+        function section:AddButton(config)
+            config = config or {}
+            local b = New("TextButton", {
+                Size = UDim2.new(1, 0, 0, 40),
+                Text = config.Title or "Button",
+                Font = Enum.Font.GothamSemibold,
+                TextSize = 13,
+                TextColor3 = Theme.Text,
+                BackgroundColor3 = Theme.Glass,
+                BackgroundTransparency = 0.18,
+                AutoButtonColor = false
+            }, box)
+            Corner(b, 10)
+            Stroke(b, Theme.Accent, 0.65)
+            b.MouseButton1Click:Connect(function()
+                Tween(b, 0.1, {BackgroundTransparency = 0.02})
+                task.delay(0.12, function() if b.Parent then Tween(b, 0.15, {BackgroundTransparency = 0.18}) end end)
+                if config.Callback then config.Callback() end
+            end)
+            return b
+        end
+
+        function section:AddSlider(config)
+            config = config or {}
+            local min, max = config.Min or 0, config.Max or 100
+            local value = math.clamp(config.Value or min, min, max)
+            local row = New("Frame", {Size = UDim2.new(1, 0, 0, 62), BackgroundColor3 = Theme.Glass, BackgroundTransparency = 0.2, BorderSizePixel = 0}, box)
+            Corner(row, 10)
+            local title = Label(row, config.Title or "Slider", 12, Theme.Text, true)
+            title.Position = UDim2.fromOffset(10, 5)
+            title.Size = UDim2.new(0.7, 0, 0, 22)
+            local val = Label(row, tostring(value), 11, Theme.SubText, false)
+            val.TextXAlignment = Enum.TextXAlignment.Right
+            val.Position = UDim2.new(0.7, 0, 0, 5)
+            val.Size = UDim2.new(0.25, 0, 0, 22)
+            local bar = New("Frame", {Position = UDim2.fromOffset(10, 37), Size = UDim2.new(1, -20, 0, 8), BackgroundColor3 = Theme.Off, BorderSizePixel = 0}, row)
+            Corner(bar, 6)
+            local fill = New("Frame", {Size = UDim2.new((value-min)/(max-min), 0, 1, 0), BackgroundColor3 = Theme.Accent, BorderSizePixel = 0}, bar)
+            Corner(fill, 6)
+            local hit = New("TextButton", {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = ""}, bar)
+            local function update(x)
+                value = min + (max-min) * math.clamp((x-bar.AbsolutePosition.X)/bar.AbsoluteSize.X, 0, 1)
+                value = math.floor(value * 100 + 0.5)/100
+                fill.Size = UDim2.new((value-min)/(max-min), 0, 1, 0)
+                val.Text = tostring(value)
+                self.Library.Flags[config.Flag or config.Title] = value
+                if config.Callback then config.Callback(value) end
+            end
+            hit.MouseButton1Down:Connect(function() update(UserInputService:GetMouseLocation().X) end)
+            hit.MouseMoved:Connect(function(x) if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then update(x) end end)
+            self.Library.Flags[config.Flag or config.Title] = value
+            return {Get = function() return value end}
+        end
+
+        function section:AddTextbox(config)
+            config = config or {}
+            local row = New("Frame", {Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1}, box)
+            local title = Label(row, config.Title or "Textbox", 12, Theme.Text, true)
+            title.Size = UDim2.new(1, 0, 0, 20)
+            local input = New("TextBox", {
+                Position = UDim2.fromOffset(0, 24),
+                Size = UDim2.new(1, 0, 0, 35),
+                Text = config.Value or "",
+                PlaceholderText = config.Placeholder or "Enter text...",
+                ClearTextOnFocus = false,
+                Font = Enum.Font.Gotham,
+                TextSize = 12,
+                TextColor3 = Theme.Text,
+                PlaceholderColor3 = Theme.SubText,
+                BackgroundColor3 = Theme.Glass,
+                BackgroundTransparency = 0.15
+            }, row)
+            Corner(input, 9)
+            Stroke(input, Theme.Stroke, 0.75)
+            input.FocusLost:Connect(function()
+                self.Library.Flags[config.Flag or config.Title] = input.Text
+                if config.Callback then config.Callback(input.Text) end
+            end)
+            self.Library.Flags[config.Flag or config.Title] = input.Text
+            return input
+        end
+
+        function section:AddDropdown(config)
+            config = config or {}
+            local selected = config.Value or (config.Values and config.Values[1]) or ""
+            local b = New("TextButton", {
+                Size = UDim2.new(1, 0, 0, 40),
+                Text = (config.Title or "Dropdown") .. "  ▾  " .. tostring(selected),
+                Font = Enum.Font.Gotham,
+                TextSize = 12,
+                TextColor3 = Theme.Text,
+                BackgroundColor3 = Theme.Glass,
+                BackgroundTransparency = 0.2,
+                AutoButtonColor = false
+            }, box)
+            Corner(b, 10)
+            Stroke(b, Theme.Stroke, 0.8)
+            b.MouseButton1Click:Connect(function()
+                local list = config.Values or {}
+                if #list == 0 then return end
+                local index = table.find(list, selected) or 0
+                selected = list[index % #list + 1]
+                b.Text = (config.Title or "Dropdown") .. "  ▾  " .. tostring(selected)
+                self.Library.Flags[config.Flag or config.Title] = selected
+                if config.Callback then config.Callback(selected) end
+            end)
+            self.Library.Flags[config.Flag or config.Title] = selected
+            return {Get = function() return selected end}
+        end
+
+        function section:AddKeybind(config)
+            config = config or {}
+            local key = config.Value or Enum.KeyCode.RightShift
+            local b = New("TextButton", {
+                Size = UDim2.new(1, 0, 0, 40),
+                Text = (config.Title or "Keybind") .. "  [" .. key.Name .. "]",
+                Font = Enum.Font.Gotham,
+                TextSize = 12,
+                TextColor3 = Theme.Text,
+                BackgroundColor3 = Theme.Glass,
+                BackgroundTransparency = 0.2
+            }, box)
+            Corner(b, 10)
+            b.MouseButton1Click:Connect(function()
+                b.Text = "Press a key..."
+                local conn
+                conn = UserInputService.InputBegan:Connect(function(input, processed)
+                    if processed then return end
+                    if input.UserInputType == Enum.UserInputType.Keyboard then
+                        key = input.KeyCode
+                        b.Text = (config.Title or "Keybind") .. "  [" .. key.Name .. "]"
+                        conn:Disconnect()
+                        if config.Callback then config.Callback(key) end
+                    end
+                end)
+            end)
+            UserInputService.InputBegan:Connect(function(input, processed)
+                if not processed and input.KeyCode == key and config.OnPressed then config.OnPressed() end
+            end)
+            return {Get = function() return key end}
+        end
+
+        return section
+    end
+
+    table.insert(self.Tabs, tab)
+    tabList.CanvasSize = UDim2.new(0, 0, 0, #self.Tabs * 51)
+    if #self.Tabs == 1 then
+        page.Visible = true
+        self.SelectedTab = tab
+        self.ContentTitle.Text = tab.Title
+        button.BackgroundTransparency = 0.08
+        outline.Color = Theme.Accent
+        outline.Transparency = 0.15
+    end
+    return tab
+end
+
+function Tawxm:SetTheme(config)
+    config = config or {}
+    if config.Accent then Theme.Accent = config.Accent end
+    if config.Accent2 then Theme.Accent2 = config.Accent2 end
+    if config.Text then Theme.Text = config.Text end
+    if config.SubText then Theme.SubText = config.SubText end
+end
+
+function Tawxm:SetBlur(value)
+    self.Blur.Size = math.clamp(value or 12, 0, 24)
+end
+
+function Tawxm:Destroy()
+    if self.Gui then self.Gui:Destroy() end
+    if self.Blur then self.Blur:Destroy() end
+end
+
+return Tawxm
