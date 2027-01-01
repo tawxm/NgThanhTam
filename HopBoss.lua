@@ -231,17 +231,16 @@ local tushitaPortalEntered, lastPortalPromptAt, lastPortalUseAt = false, 0, 0
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
 local UpdateServerStatusTab = function() end
-local LunaLib, LunaWindow = nil, nil
+local ZyronLib, ZyronWindow = nil, nil
 local UI_Toggles, UI_Labels = {}, {}
 
-local function NotifyLuna(title, content, icon)
-	if LunaLib and type(LunaLib.Notification) == "function" then
+local function NotifyZyron(title, desc, dur)
+	if ZyronLib and type(ZyronLib.Notify) == "function" then
 		pcall(function()
-			LunaLib:Notification({
+			ZyronLib:Notify({
 				Title = tostring(title or "tawxm"),
-				Icon = icon or "notifications_active",
-				ImageSource = "Material",
-				Content = tostring(content or ""),
+				Description = tostring(desc or ""),
+				Duration = dur or 3,
 			})
 		end)
 	end
@@ -253,7 +252,8 @@ local function SetToggleValue(key, val)
 	local t = UI_Toggles[key]
 	if t then
 		if type(t.Set) == "function" then pcall(function() t:Set(val) end)
-		elseif type(t.SetValue) == "function" then pcall(function() t:SetValue(val) end) end
+		elseif type(t.SetValue) == "function" then pcall(function() t:SetValue(val) end)
+		elseif type(t.Update) == "function" then pcall(function() t:Update(val) end) end
 	end
 end
 
@@ -686,10 +686,10 @@ do
 	end
 
 	toggleBtn.Activated:Connect(function()
-		if LunaWindow then
-			if type(LunaWindow.Toggle) == "function" then pcall(function() LunaWindow:Toggle() end)
-			elseif type(LunaWindow.Minimize) == "function" then pcall(function() LunaWindow:Minimize() end)
-			elseif LunaWindow.Visible ~= nil then LunaWindow.Visible = not LunaWindow.Visible end
+		if ZyronWindow then
+			if type(ZyronWindow.Toggle) == "function" then pcall(function() ZyronWindow:Toggle() end)
+			elseif type(ZyronWindow.Minimize) == "function" then pcall(function() ZyronWindow:Minimize() end)
+			elseif ZyronWindow.Visible ~= nil then ZyronWindow.Visible = not ZyronWindow.Visible end
 		end
 	end)
 end
@@ -1199,7 +1199,6 @@ end
 TeleportService.TeleportInitFailed:Connect(function(who) if who == LocalPlayer and hopInFlight then SkipFailedJobAndHop("Hop failed") end end)
 GuiService.ErrorMessageChanged:Connect(function(msg) if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Hop error") end end)
 
--- Fast Attack chung cho mọi acc (không phân biệt acc chính/phụ)
 local lastAtk, lastFruit, lastGun, lastVal2, lastFallbackClick, lastSkillAt = 0, 0, 0, 0, 0, 0
 local targetModels, targetParts = {}, {}
 
@@ -1546,47 +1545,40 @@ local function CreateFallbackUI()
 	Btn("Hop Now", 78, function() task.spawn(function() HopToServer(Config.HopTarget, true) end) end)
 end
 
-local function CreateLunaSuiteUI()
+local function CreateZyronXUI()
 	local okFetch, src = pcall(function()
-		return game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Luna-Interface-Suite/refs/heads/master/source.lua", true)
+		return game:HttpGetAsync("https://pastefy.app/YoX4PJmf/raw")
 	end)
 	if not okFetch or type(src) ~= "string" or #src < 100 then return false end
-	local okLoad, Luna = pcall(function() return loadstring(src)() end)
-	if not okLoad or type(Luna) ~= "table" or type(Luna.CreateWindow) ~= "function" then return false end
-	LunaLib = Luna
+	local okLoad, Library = pcall(function() return loadstring(src)() end)
+	if not okLoad or type(Library) ~= "table" or type(Library.CreateWindow) ~= "function" then return false end
+	ZyronLib = Library
 
 	local okWin, Window = pcall(function()
-		return Luna:CreateWindow({
-			Name = "tawxm",
-			Subtitle = "Luna Interface Suite",
-			LogoID = "82795327169782",
-			LoadingEnabled = true,
-			LoadingTitle = "tawxm",
-			LoadingSubtitle = "Luna Interface Suite",
-			ConfigSettings = {
-				RootFolder = nil,
-				ConfigFolder = "tawxm",
-			},
-			KeySystem = false,
+		return Library:CreateWindow({
+			Title = "tawxm",
+			Subtitle = "ZyronX UI",
+			SubtitleColor = Color3.fromRGB(190, 140, 255),
+			Logo = nil,
+			LogoSize = 0,
+			SphereText = true,
+			SphereWords = "TX",
+			SphereImage = "",
+			SphereIconSize = 36,
 		})
 	end)
 	if not okWin or not Window then return false end
-	LunaWindow = Window
+	ZyronWindow = Window
 
-	local StatusTab = Window:CreateTab({ Name = "Server Status", Icon = "monitoring", ImageSource = "Material", ShowTitle = true })
-	local HopTab = Window:CreateTab({ Name = "Auto Hop", Icon = "public", ImageSource = "Material", ShowTitle = true })
-	local FarmTab = Window:CreateTab({ Name = "Farm", Icon = "swords", ImageSource = "Material", ShowTitle = true })
-	local SettingTab = Window:CreateTab({ Name = "Setting", Icon = "settings", ImageSource = "Material", ShowTitle = true })
-	local ThemeTab = Window:CreateTab({ Name = "Theme Tab", Icon = "palette", ImageSource = "Material", ShowTitle = true })
-	local ConfigTab = Window:CreateTab({ Name = "Config Tab", Icon = "save", ImageSource = "Material", ShowTitle = true })
-
-	StatusTab:CreateSection("Live Server Metrics")
-	UI_Labels.Moon = StatusTab:CreateLabel({ Text = "Moon: 0%", Style = 1 })
-	UI_Labels.Time = StatusTab:CreateLabel({ Text = "Server Uptime: 00:00:00", Style = 1 })
-	UI_Labels.Chalice = StatusTab:CreateLabel({ Text = "Fist / Chalice: 04:00:00", Style = 2 })
-	UI_Labels.Raid = StatusTab:CreateLabel({ Text = "Raid Castle: None", Style = 1 })
-	UI_Labels.Cake = StatusTab:CreateLabel({ Text = "Cake Prince Spawner: Unknown", Style = 1 })
-	UI_Labels.Players = StatusTab:CreateLabel({ Text = "Players: " .. tostring(#Players:GetPlayers()) .. "/12", Style = 1 })
+	local StatusTab = Window:CreateTab("Status", true, false)
+	local S_Page = StatusTab:CreatePage("Server Status")
+	local StatusCard = S_Page:CreateSection("Live Metrics")
+	UI_Labels.Moon = StatusCard:AddLabel("Moon: 0%")
+	UI_Labels.Time = StatusCard:AddLabel("Server Uptime: 00:00:00")
+	UI_Labels.Chalice = StatusCard:AddLabel("Fist / Chalice: 04:00:00")
+	UI_Labels.Raid = StatusCard:AddLabel("Raid Castle: None")
+	UI_Labels.Cake = StatusCard:AddLabel("Cake Prince Spawner: Unknown")
+	UI_Labels.Players = StatusCard:AddLabel("Players: " .. tostring(#Players:GetPlayers()) .. "/12")
 
 	UpdateServerStatusTab = function()
 		local up = GetServerUptimeSec()
@@ -1603,212 +1595,141 @@ local function CreateLunaSuiteUI()
 	Players.PlayerAdded:Connect(UpdateServerStatusTab)
 	Players.PlayerRemoving:Connect(UpdateServerStatusTab)
 
-	HopTab:CreateSection("Server Hopper")
-	HopTab:CreateDropdown({
-		Name = "Hop Target",
-		Description = nil,
-		Options = HopTargets,
-		CurrentOption = { Config.HopTarget },
-		MultipleOptions = false,
-		Callback = function(Options)
-			local val = type(Options) == "table" and Options[1] or Options
-			if not val then return end
-			Config.HopTarget = val; lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false
-			checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0; SaveConfig()
-		end,
-	}, "HopTarget")
-	UI_Toggles.AutoHop = HopTab:CreateToggle({
-		Name = "Auto Hop",
-		Description = nil,
-		CurrentValue = Config.AutoHop,
-		Callback = function(Value)
-			Config.AutoHop = (Value == true); SaveConfig()
-			checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
-			SetTopBarWorking(Config.AutoHop or hopInFlight)
-			if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
-		end,
-	}, "AutoHop")
-	HopTab:CreateButton({
-		Name = "Hop Now",
-		Description = "Teleport immediately to target server",
-		Callback = function()
-			NotifyLuna("Auto Hop", "Finding server for " .. tostring(Config.HopTarget) .. "...", "travel_explore")
-			task.spawn(function() HopToServer(Config.HopTarget, true) end)
-		end,
-	})
+	local HopTab = Window:CreateTab("Auto Hop", false, false)
+	local H_Page = HopTab:CreatePage("Hopper")
+	local HopCard = H_Page:CreateSection("Server Hop")
+	HopCard:AddDropdown("Hop Target", HopTargets, false, function(selected)
+		local val = type(selected) == "table" and selected[1] or selected
+		if not val then return end
+		Config.HopTarget = val; lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false
+		checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0; SaveConfig()
+	end, { Title = "Hop Target", Description = "Select boss, Haki color, or server event." })
+	UI_Toggles.AutoHop = HopCard:AddToggle("Auto Hop", Config.AutoHop, function(state)
+		Config.AutoHop = (state == true); SaveConfig()
+		checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
+		SetTopBarWorking(Config.AutoHop or hopInFlight)
+		if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
+	end, { Title = "Auto Hop", Description = "Automatically hop when target is missing." })
+	HopCard:AddButton("Hop Now", function()
+		NotifyZyron("Auto Hop", "Finding server for " .. tostring(Config.HopTarget) .. "...", 3)
+		task.spawn(function() HopToServer(Config.HopTarget, true) end)
+	end)
 
-	FarmTab:CreateSection("Auto Farm & Quests")
-	UI_Toggles.AutoFarmTarget = FarmTab:CreateToggle({
-		Name = "Auto Farm Target",
-		Description = nil,
-		CurrentValue = Config.AutoFarmTarget,
-		Callback = function(Value)
-			Config.AutoFarmTarget = (Value == true); SaveConfig()
-			if not Config.AutoFarmTarget then lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false end
-		end,
-	}, "AutoFarmTarget")
-	UI_Toggles.AutoPirate = FarmTab:CreateToggle({
-		Name = "Auto Pirate",
-		Description = nil,
-		CurrentValue = Config.AutoPirate,
-		Callback = function(Value) Config.AutoPirate = (Value == true); SaveConfig() end,
-	}, "AutoPirate")
-	UI_Toggles.AutoBuyHakiColor = FarmTab:CreateToggle({
-		Name = "Auto Buy Haki Color",
-		Description = nil,
-		CurrentValue = Config.AutoBuyHakiColor,
-		Callback = function(Value)
-			Config.AutoBuyHakiColor = (Value == true); SaveConfig()
-			lastDealerCheck = 0; activeBuyLabel = Config.AutoBuyHakiColor and ("Haki: Check " .. tostring(Config.HopTarget)) or nil
-			SetTopBarText(activeBuyLabel or "tawxm")
-		end,
-	}, "AutoBuyHakiColor")
-	FarmTab:CreateDivider()
-	UI_Toggles.AutoYamaHop = FarmTab:CreateToggle({
-		Name = "Auto Yama (Hop)",
-		Description = nil,
-		CurrentValue = Config.AutoYamaHop,
-		Callback = function(Value)
-			Config.AutoYamaHop = (Value == true); SaveConfig()
-			lastEliteCheckAt = 0; cachedEliteTargetName = nil; itemValuesCache.at = 0; hopAttemptedThisServer = false
-			if Config.AutoYamaHop then
-				task.spawn(function()
-					if HasItemFromRemote("Yama", true) then
-						NotifyLuna("Yama", "You already have Yama.", "check_circle")
-						SetToggleValue("AutoYamaHop", false)
-					end
-				end)
-			end
-		end,
-	}, "AutoYamaHop")
-	UI_Toggles.AutoTushitaHop = FarmTab:CreateToggle({
-		Name = "Auto Tushita (Hop)",
-		Description = nil,
-		CurrentValue = Config.AutoTushitaHop,
-		Callback = function(Value)
-			Config.AutoTushitaHop = (Value == true); SaveConfig()
-			tushitaPortalEntered = false; itemValuesCache.at = 0; hopAttemptedThisServer = false
-			if Config.AutoTushitaHop then
-				task.spawn(function()
-					if HasItemFromRemote("Tushita", true) then
-						NotifyLuna("Tushita", "You already have Tushita.", "check_circle")
-						SetToggleValue("AutoTushitaHop", false)
-					end
-				end)
-			end
-		end,
-	}, "AutoTushitaHop")
-	UI_Toggles.AutoPullLever = FarmTab:CreateToggle({
-		Name = "Auto Pull Lever",
-		Description = nil,
-		CurrentValue = Config.AutoPullLever,
-		Callback = function(Value)
-			Config.AutoPullLever = (Value == true); SaveConfig()
-			leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false
-			itemValuesCache.at = 0; hopAttemptedThisServer = false
-			if Config.AutoPullLever then
-				ScanGCItems(true)
-				task.spawn(function()
-					if not HasItemFromRemote("Mirror Fractal", true) then
-						NotifyLuna("Lever", "You don't have Mirror Fractal.", "warning")
-						SetToggleValue("AutoPullLever", false)
-					elseif CheckTempleDoorPulled(true) then
-						NotifyLuna("Lever", "Lever already pulled.", "check_circle")
-						SetToggleValue("AutoPullLever", false)
-					end
-				end)
-			end
-		end,
-	}, "AutoPullLever")
+	local FarmTab = Window:CreateTab("Farm", false, false)
+	local F_Page = FarmTab:CreatePage("Auto Farm & Quests")
+	local FarmCard = F_Page:CreateSection("Combat & Quests")
+	UI_Toggles.AutoFarmTarget = FarmCard:AddToggle("Auto Farm Target", Config.AutoFarmTarget, function(state)
+		Config.AutoFarmTarget = (state == true); SaveConfig()
+		if not Config.AutoFarmTarget then lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false end
+	end)
+	UI_Toggles.AutoPirate = FarmCard:AddToggle("Auto Pirate", Config.AutoPirate, function(state)
+		Config.AutoPirate = (state == true); SaveConfig()
+	end)
+	UI_Toggles.AutoBuyHakiColor = FarmCard:AddToggle("Auto Buy Haki Color", Config.AutoBuyHakiColor, function(state)
+		Config.AutoBuyHakiColor = (state == true); SaveConfig()
+		lastDealerCheck = 0; activeBuyLabel = Config.AutoBuyHakiColor and ("Haki: Check " .. tostring(Config.HopTarget)) or nil
+		SetTopBarText(activeBuyLabel or "tawxm")
+	end)
+	UI_Toggles.AutoYamaHop = FarmCard:AddToggle("Auto Yama (Hop)", Config.AutoYamaHop, function(state)
+		Config.AutoYamaHop = (state == true); SaveConfig()
+		lastEliteCheckAt = 0; cachedEliteTargetName = nil; itemValuesCache.at = 0; hopAttemptedThisServer = false
+		if Config.AutoYamaHop then
+			task.spawn(function()
+				if HasItemFromRemote("Yama", true) then
+					NotifyZyron("Yama", "You already have Yama.", 3)
+					SetToggleValue("AutoYamaHop", false)
+				end
+			end)
+		end
+	end)
+	UI_Toggles.AutoTushitaHop = FarmCard:AddToggle("Auto Tushita (Hop)", Config.AutoTushitaHop, function(state)
+		Config.AutoTushitaHop = (state == true); SaveConfig()
+		tushitaPortalEntered = false; itemValuesCache.at = 0; hopAttemptedThisServer = false
+		if Config.AutoTushitaHop then
+			task.spawn(function()
+				if HasItemFromRemote("Tushita", true) then
+					NotifyZyron("Tushita", "You already have Tushita.", 3)
+					SetToggleValue("AutoTushitaHop", false)
+				end
+			end)
+		end
+	end)
+	UI_Toggles.AutoPullLever = FarmCard:AddToggle("Auto Pull Lever", Config.AutoPullLever, function(state)
+		Config.AutoPullLever = (state == true); SaveConfig()
+		leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false
+		itemValuesCache.at = 0; hopAttemptedThisServer = false
+		if Config.AutoPullLever then
+			ScanGCItems(true)
+			task.spawn(function()
+				if not HasItemFromRemote("Mirror Fractal", true) then
+					NotifyZyron("Lever", "You don't have Mirror Fractal.", 3)
+					SetToggleValue("AutoPullLever", false)
+				elseif CheckTempleDoorPulled(true) then
+					NotifyZyron("Lever", "Lever already pulled.", 3)
+					SetToggleValue("AutoPullLever", false)
+				end
+			end)
+		end
+	end)
 
-	SettingTab:CreateSection("Combat & Movement")
-	UI_Toggles.FastAttack = SettingTab:CreateToggle({
-		Name = "Fast Attack",
-		Description = "Universal fast attack for all accounts",
-		CurrentValue = Config.FastAttack,
-		Callback = function(Value) Config.FastAttack = (Value == true); SaveConfig() end,
-	}, "FastAttack")
-	UI_Toggles.DoubleDamage = SettingTab:CreateToggle({
-		Name = "Double Damage",
-		Description = nil,
-		CurrentValue = Config.DoubleDamage,
-		Callback = function(Value) Config.DoubleDamage = (Value == true); SaveConfig() end,
-	}, "DoubleDamage")
-	UI_Toggles.AutoEquipWhenFarming = SettingTab:CreateToggle({
-		Name = "Auto Equip When Farming",
-		Description = nil,
-		CurrentValue = Config.AutoEquipWhenFarming,
-		Callback = function(Value) Config.AutoEquipWhenFarming = (Value == true); SaveConfig() end,
-	}, "AutoEquipWhenFarming")
-	UI_Toggles.UseIslandPortals = SettingTab:CreateToggle({
-		Name = "Use Island Portals",
-		Description = nil,
-		CurrentValue = Config.UseIslandPortals,
-		Callback = function(Value) Config.UseIslandPortals = (Value == true); SaveConfig() end,
-	}, "UseIslandPortals")
-	UI_Toggles.AutoMastery = SettingTab:CreateToggle({
-		Name = "Auto Mastery Skill",
-		Description = nil,
-		CurrentValue = Config.AutoMastery,
-		Callback = function(Value) Config.AutoMastery = (Value == true); SaveConfig() end,
-	}, "AutoMastery")
-	SettingTab:CreateDropdown({
-		Name = "Weapon",
-		Description = nil,
-		Options = { "Melee", "Sword", "Gun", "Fruit" },
-		CurrentOption = { Config.WeaponType },
-		MultipleOptions = false,
-		Callback = function(Options)
-			local val = type(Options) == "table" and Options[1] or Options
-			if not val then return end
-			Config.WeaponType = val; SaveConfig(); EnsureWeaponEquipped()
-		end,
-	}, "WeaponType")
-	SettingTab:CreateSlider({
-		Name = "Glide Speed",
-		Range = { 60, 250 },
-		Increment = 5,
-		CurrentValue = Config.GlideSpeed,
-		Callback = function(Value) Config.GlideSpeed = tonumber(Value) or Config.GlideSpeed; SaveConfig() end,
-	}, "GlideSpeed")
-	SettingTab:CreateSlider({
-		Name = "Attack Range",
-		Range = { 50, 260 },
-		Increment = 5,
-		CurrentValue = Config.Range,
-		Callback = function(Value) Config.Range = tonumber(Value) or Config.Range; SaveConfig() end,
-	}, "AttackRange")
-	SettingTab:CreateDivider()
-	UI_Toggles.AutoLoadScript = SettingTab:CreateToggle({
-		Name = "Auto Load Script",
-		Description = "Queue script on teleport",
-		CurrentValue = Config.AutoLoadScript,
-		Callback = function(Value) Config.AutoLoadScript = (Value == true); SaveConfig(); SyncAutoLoadQueue() end,
-	}, "AutoLoadScript")
-	SettingTab:CreateInput({
-		Name = "Script URL",
-		Description = nil,
-		PlaceholderText = "https://...",
-		CurrentValue = Config.ScriptUrl,
-		Numeric = false,
-		MaxCharacters = nil,
-		Enter = true,
-		Callback = function(Text) Config.ScriptUrl = tostring(Text or ""); SaveConfig(); SyncAutoLoadQueue() end,
-	}, "ScriptUrl")
+	local SettingsTab = Window:CreateTab("Settings", false, false)
+	local Set_Page = SettingsTab:CreatePage("General")
+	local CombatCard = Set_Page:CreateSection("Attack & Movement")
+	UI_Toggles.FastAttack = CombatCard:AddToggle("Fast Attack", Config.FastAttack, function(state)
+		Config.FastAttack = (state == true); SaveConfig()
+	end)
+	UI_Toggles.DoubleDamage = CombatCard:AddToggle("Double Damage", Config.DoubleDamage, function(state)
+		Config.DoubleDamage = (state == true); SaveConfig()
+	end)
+	UI_Toggles.AutoEquipWhenFarming = CombatCard:AddToggle("Auto Equip When Farming", Config.AutoEquipWhenFarming, function(state)
+		Config.AutoEquipWhenFarming = (state == true); SaveConfig()
+	end)
+	UI_Toggles.UseIslandPortals = CombatCard:AddToggle("Use Island Portals", Config.UseIslandPortals, function(state)
+		Config.UseIslandPortals = (state == true); SaveConfig()
+	end)
+	UI_Toggles.AutoMastery = CombatCard:AddToggle("Auto Mastery Skill", Config.AutoMastery, function(state)
+		Config.AutoMastery = (state == true); SaveConfig()
+	end)
+	CombatCard:AddDropdown("Weapon", { "Melee", "Sword", "Gun", "Fruit" }, false, function(selected)
+		local val = type(selected) == "table" and selected[1] or selected
+		if not val then return end
+		Config.WeaponType = val; SaveConfig(); EnsureWeaponEquipped()
+	end)
+	CombatCard:AddSlider("Glide Speed", 60, 250, Config.GlideSpeed, function(val)
+		Config.GlideSpeed = tonumber(val) or Config.GlideSpeed; SaveConfig()
+	end)
+	CombatCard:AddSlider("Attack Range", 50, 260, Config.Range, function(val)
+		Config.Range = tonumber(val) or Config.Range; SaveConfig()
+	end)
 
-	if type(ThemeTab.BuildThemeSection) == "function" then pcall(function() ThemeTab:BuildThemeSection() end) end
-	if type(ConfigTab.BuildConfigSection) == "function" then pcall(function() ConfigTab:BuildConfigSection() end) end
+	local AutoLoadCard = Set_Page:CreateSection("Auto Load & UI")
+	UI_Toggles.AutoLoadScript = AutoLoadCard:AddToggle("Auto Load Script", Config.AutoLoadScript, function(state)
+		Config.AutoLoadScript = (state == true); SaveConfig(); SyncAutoLoadQueue()
+	end)
+	AutoLoadCard:AddTextbox("Script URL", Config.ScriptUrl ~= "" and Config.ScriptUrl or "https://...", function(text)
+		Config.ScriptUrl = tostring(text or ""); SaveConfig(); SyncAutoLoadQueue()
+	end)
+	AutoLoadCard:AddToggle("Transparency Toggle", false, function(state)
+		if Window and type(Window.SetTransparency) == "function" then
+			pcall(function() Window:SetTransparency(state and 0.2 or 0) end)
+		end
+	end)
+
+	local SaveCard = Set_Page:CreateSection("Config")
+	if type(SaveCard.AddConfigManager) == "function" then
+		pcall(function() SaveCard:AddConfigManager("tawxmConfig") end)
+	end
 
 	return true
 end
 
-if not CreateLunaSuiteUI() then CreateFallbackUI() end
+if not CreateZyronXUI() then CreateFallbackUI() end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if not gameProcessed and input.KeyCode == Enum.KeyCode.LeftControl and LunaWindow then
-		if type(LunaWindow.Toggle) == "function" then pcall(function() LunaWindow:Toggle() end)
-		elseif type(LunaWindow.Minimize) == "function" then pcall(function() LunaWindow:Minimize() end)
-		elseif LunaWindow.Visible ~= nil then LunaWindow.Visible = not LunaWindow.Visible end
+	if not gameProcessed and input.KeyCode == Enum.KeyCode.LeftControl and ZyronWindow then
+		if type(ZyronWindow.Toggle) == "function" then pcall(function() ZyronWindow:Toggle() end)
+		elseif type(ZyronWindow.Minimize) == "function" then pcall(function() ZyronWindow:Minimize() end)
+		elseif ZyronWindow.Visible ~= nil then ZyronWindow.Visible = not ZyronWindow.Visible end
 	end
 end)
 
