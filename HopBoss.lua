@@ -358,9 +358,57 @@ local function FindToolAnywhere(name)
 	return nil
 end
 
--- Check item qua getgc + LoadItem & tra ve kiem cu
+-- Check item qua RF/GetAllItemValues (chi doc) + fallback getgc / tool
+local ITEM_IDS = {
+	[135] = "Yama", [1202] = "Yama",
+	[136] = "Tushita", [1203] = "Tushita",
+	[555] = "Mirror Fractal",
+}
+
+local itemValuesCache = { data = {}, ok = false, at = 0, fetching = false }
 local gcCache = { items = {}, at = 0, scanning = false }
 local WANTED_GC_ITEMS = { ["Mirror Fractal"] = true, Yama = true, Tushita = true }
+
+local function RefreshItemValues(force)
+	local now = os.clock()
+	if itemValuesCache.fetching then return itemValuesCache.data, itemValuesCache.ok end
+	if not force and (now - itemValuesCache.at) < 10 and next(itemValuesCache.data) ~= nil then
+		return itemValuesCache.data, itemValuesCache.ok
+	end
+	itemValuesCache.fetching = true
+
+	local net = ReplicatedStorage:FindFirstChild("Modules")
+	net = net and net:FindFirstChild("Net")
+	local rf = net and net:FindFirstChild("RF/GetAllItemValues")
+
+	local ok, values = false, nil
+	if rf and rf:IsA("RemoteFunction") then
+		ok, values = pcall(function() return rf:InvokeServer() end)
+	end
+
+	local items = {}
+	if ok and type(values) == "table" then
+		for _, v in pairs(values) do
+			local name = type(v) == "table" and ITEM_IDS[v.ItemId] or nil
+			if name then
+				items[name] = items[name] or {}
+				if v.Key == "IsOwned" then
+					items[name].IsOwned = (items[name].IsOwned == true) or (v.Value == true)
+				else
+					items[name][v.Key] = v.Value
+				end
+			end
+		end
+		itemValuesCache.data = items
+		itemValuesCache.ok = true
+	else
+		itemValuesCache.ok = false
+	end
+
+	itemValuesCache.at = os.clock()
+	itemValuesCache.fetching = false
+	return itemValuesCache.data, itemValuesCache.ok
+end
 
 local function ScanGCItems(force)
 	local now = os.clock()
@@ -389,83 +437,16 @@ local function ScanGCItems(force)
 	return gcCache.items
 end
 
-local function HasMirrorFractal()
-	if FindToolAnywhere("Mirror Fractal") then return true end
-	local items = ScanGCItems(false)
-	return items["mirror fractal"] == true
-end
-
-local loadItemState = { busy = false, lastCheck = {}, owned = {} }
-
-local function GetSavedSwordAndHeld()
-	local oldSword = nil
-	local char = LocalPlayer.Character
-	local bp = GetBackpack()
-	for _, place in ipairs({ bp, char }) do
-		if place then
-			for _, tool in ipairs(place:GetChildren()) do
-				if tool:IsA("Tool") and tool.ToolTip == "Sword" then
-					oldSword = tool.Name
-				end
-			end
-		end
+local function HasItemFromRemote(itemName, force)
+	local items, ok = RefreshItemValues(force)
+	if ok and items[itemName] and items[itemName].IsOwned == true then
+		return true
 	end
-	local held = char and char:FindFirstChildOfClass("Tool")
-	local heldName = held and held.Name or nil
-	return oldSword, heldName
-end
-
-local function CheckSwordWithLoadItem(swordName, force)
-	local key = string.lower(tostring(swordName or ""))
-	if key == "" then return false end
-	if FindToolAnywhere(swordName) then
-		loadItemState.owned[key] = true
+	if FindToolAnywhere(itemName) then
 		return true
 	end
 	local gcItems = ScanGCItems(false)
-	if gcItems[key] then
-		loadItemState.owned[key] = true
-		return true
-	end
-
-	local now = os.clock()
-	if not force and loadItemState.lastCheck[key] and (now - loadItemState.lastCheck[key]) < 30 then
-		return loadItemState.owned[key] == true
-	end
-	if loadItemState.busy then return loadItemState.owned[key] == true end
-
-	loadItemState.busy = true
-	loadItemState.lastCheck[key] = now
-
-	local commF = GetCommF()
-	local oldSword, heldName = GetSavedSwordAndHeld()
-	local found = false
-
-	if commF then
-		questStatusLabel = "Check " .. swordName .. "..."
-		SetTopBarText(questStatusLabel)
-		pcall(function() commF:InvokeServer("LoadItem", swordName) end)
-		task.wait(2)
-		found = FindToolAnywhere(swordName) ~= nil
-
-		if oldSword and string.lower(oldSword) ~= key then
-			questStatusLabel = "Restore " .. oldSword .. "..."
-			SetTopBarText(questStatusLabel)
-			pcall(function() commF:InvokeServer("LoadItem", oldSword) end)
-			task.wait(2)
-		end
-	end
-
-	local char, hum = GetCharState()
-	if char and hum then
-		pcall(function() hum:UnequipTools() end)
-		local restoreTool = heldName and FindToolAnywhere(heldName)
-		if restoreTool then pcall(function() hum:EquipTool(restoreTool) end) end
-	end
-
-	loadItemState.owned[key] = found
-	loadItemState.busy = false
-	return found
+	return gcItems[string.lower(tostring(itemName or ""))] == true
 end
 
 local function TeleportDirectToPos(pos, lookAtPos)
@@ -645,7 +626,7 @@ local function ForceFirstPersonAndAimMoon()
 	end
 end
 
--- Server Uptime (chi dung DistributedGameTime / GetServerTimeNow, khong scan time attribute)
+-- Server Uptime (chi dung DistributedGameTime)
 local function GetServerUptimeSec()
 	local d = tonumber(workspace.DistributedGameTime) or 0
 	if d > 0 then return math.floor(d) end
@@ -1525,7 +1506,7 @@ local function IsTorchLit(torch)
 end
 
 local function StepAutoYamaHop(dt)
-	if CheckSwordWithLoadItem("Yama", false) then
+	if HasItemFromRemote("Yama", false) then
 		questStatusLabel = "You already have Yama"
 		SetTopBarText(questStatusLabel)
 		SetToggleValue("AutoYamaHop", false)
@@ -1554,7 +1535,7 @@ local function StepAutoYamaHop(dt)
 end
 
 local function StepAutoTushitaHop(dt)
-	if CheckSwordWithLoadItem("Tushita", false) then
+	if HasItemFromRemote("Tushita", false) then
 		questStatusLabel = "You already have Tushita"
 		SetTopBarText(questStatusLabel)
 		SetToggleValue("AutoTushitaHop", false)
@@ -1593,7 +1574,7 @@ local function StepAutoTushitaHop(dt)
 end
 
 local function StepAutoPullLever(dt)
-	if not HasMirrorFractal() then
+	if not HasItemFromRemote("Mirror Fractal", false) then
 		questStatusLabel = "You dont have Mirror Fractal"
 		SetTopBarText(questStatusLabel)
 		SetToggleValue("AutoPullLever", false)
@@ -1768,11 +1749,11 @@ UI_Toggles.AutoYamaHop = Tabs.Farm:AddToggle("AutoYamaHop", {
 	Title = "Auto Yama (Hop)",
 	Default = Config.AutoYamaHop,
 	Callback = function(v)
-		Config.AutoYamaHop = v; lastEliteProgressCheck = 0; loadItemState.lastCheck["yama"] = nil; hopAttemptedThisServer = false
+		Config.AutoYamaHop = v; lastEliteProgressCheck = 0; itemValuesCache.at = 0; hopAttemptedThisServer = false
 		SaveConfig()
 		if v then
 			task.spawn(function()
-				if CheckSwordWithLoadItem("Yama", true) then
+				if HasItemFromRemote("Yama", true) then
 					SetTopBarText("You already have Yama"); SetToggleValue("AutoYamaHop", false)
 				end
 			end)
@@ -1783,11 +1764,11 @@ UI_Toggles.AutoTushitaHop = Tabs.Farm:AddToggle("AutoTushitaHop", {
 	Title = "Auto Tushita (Hop)",
 	Default = Config.AutoTushitaHop,
 	Callback = function(v)
-		Config.AutoTushitaHop = v; loadItemState.lastCheck["tushita"] = nil; hopAttemptedThisServer = false
+		Config.AutoTushitaHop = v; itemValuesCache.at = 0; hopAttemptedThisServer = false
 		SaveConfig()
 		if v then
 			task.spawn(function()
-				if CheckSwordWithLoadItem("Tushita", true) then
+				if HasItemFromRemote("Tushita", true) then
 					SetTopBarText("You already have Tushita"); SetToggleValue("AutoTushitaHop", false)
 				end
 			end)
@@ -1800,12 +1781,12 @@ UI_Toggles.AutoPullLever = Tabs.Farm:AddToggle("AutoPullLever", {
 	Callback = function(v)
 		Config.AutoPullLever = v
 		leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false
-		hopAttemptedThisServer = false
+		itemValuesCache.at = 0; hopAttemptedThisServer = false
 		SaveConfig()
 		if v then
 			ScanGCItems(true)
 			task.spawn(function()
-				if not HasMirrorFractal() then
+				if not HasItemFromRemote("Mirror Fractal", true) then
 					SetTopBarText("You dont have Mirror Fractal")
 					SetToggleValue("AutoPullLever", false)
 				elseif CheckTempleDoorPulled(true) then
