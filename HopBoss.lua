@@ -14,8 +14,8 @@ if not LocalPlayer then
 end
 
 local ConfigFile = "tawxm_config.json"
-local TOGGLE_IMAGE_URL = "https://i.ibb.co/vx2SbTw4/2300.png"
-local TOGGLE_ROBLOX_ASSET_ID = "" -- Điền "rbxassetid://..." nếu đã upload lên Roblox
+local DEFAULT_AUTOLOAD_SCRIPT = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/tawxm/NgThanhTam/refs/heads/main/HopBoss.lua"))()'
+local TOGGLE_ROBLOX_ASSET_ID = "rbxassetid://93294560431909"
 local FOUR_HOURS = 4 * 3600
 local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
 local CASTLE_RADIUS = 1800
@@ -87,7 +87,7 @@ local Config = {
 	AutoYamaHop = false,
 	AutoTushitaHop = false,
 	AutoPullLever = false,
-	AutoLoadScript = false,
+	AutoLoadScript = true,
 	ScriptUrl = "",
 	FastAttack = true,
 	DoubleDamage = false,
@@ -236,6 +236,7 @@ local function LoadConfig()
 	Config.AutoYamaHop = false
 	Config.AutoTushitaHop = false
 	Config.AutoPullLever = false
+	Config.AutoLoadScript = true
 end
 LoadConfig()
 
@@ -258,18 +259,12 @@ local function QueueScriptOnTeleport(code)
 end
 
 local function BuildAutoLoadPayload()
-	if Config.ScriptUrl ~= "" then return string.format("loadstring(game:HttpGet(%q))()", Config.ScriptUrl) end
-	if type(isfile) == "function" and type(readfile) == "function" and isfile("tawxm.lua") then
-		local ok, src = pcall(readfile, "tawxm.lua")
-		if ok then return src end
-	end
-	return nil
+	return DEFAULT_AUTOLOAD_SCRIPT
 end
 
 local function SyncAutoLoadQueue()
 	if not Config.AutoLoadScript then return end
-	local payload = BuildAutoLoadPayload()
-	if payload then QueueScriptOnTeleport(payload) end
+	QueueScriptOnTeleport(BuildAutoLoadPayload())
 end
 
 LocalPlayer.OnTeleport:Connect(function(state)
@@ -552,19 +547,16 @@ local function FindTikiBoatDealer()
 	return TIKI_BOAT_DEALER_FALLBACK
 end
 
-local function FindActiveSleighBoat()
+local function FindOwnedBoatSeat()
 	for _, root in ipairs({ workspace:FindFirstChild("Boats"), workspace }) do
 		if root then
 			for _, obj in ipairs(root:GetChildren()) do
 				if obj:IsA("Model") then
-					local n = string.lower(obj.Name)
-					if n:find("sleigh", 1, true) or n:find("boat", 1, true) or n:find("ship", 1, true) then
-						local seat = obj:FindFirstChildWhichIsA("VehicleSeat", true)
-						if seat then
-							local owner = obj:FindFirstChild("Owner") or obj:GetAttribute("Owner")
-							if not owner or tostring(owner) == LocalPlayer.Name or (seat.Occupant and seat.Occupant.Parent == LocalPlayer.Character) then
-								return obj, seat
-							end
+					local seat = obj:FindFirstChildWhichIsA("VehicleSeat", true)
+					if seat then
+						local owner = obj:FindFirstChild("Owner") or obj:GetAttribute("Owner")
+						if not owner or tostring(owner) == LocalPlayer.Name or (seat.Occupant and seat.Occupant.Parent == LocalPlayer.Character) then
+							return obj, seat
 						end
 					end
 				end
@@ -574,15 +566,14 @@ local function FindActiveSleighBoat()
 	return nil, nil
 end
 
-local function BuySleighBoat()
+local function BuyBoatForSea()
 	local now = os.clock()
 	if (now - boatState.lastBuyAt) < 3.0 then return end
 	boatState.lastBuyAt = now
-	InvokeCommF("BuyBoat", "Sleigh")
-	local sleigh = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("ChristmasSleigh")
-	if sleigh and sleigh:IsA("RemoteEvent") then pcall(function() sleigh:FireServer("Call") end) end
-	local commE = GetCommE()
-	if commE then pcall(function() commE:FireServer("BuyBoat", "Sleigh") end) end
+	for _, boatName in ipairs({ "Guardian", "Lantern", "Dinghy", "Sloop", "Caravel" }) do
+		local ok = pcall(function() InvokeCommF("BuyBoat", boatName) end)
+		if ok then break end
+	end
 end
 
 local function ComputeObstacleAvoidDir(originPos, toTargetPos)
@@ -595,7 +586,7 @@ local function ComputeObstacleAvoidDir(originPos, toTargetPos)
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local filter = {}
 	if LocalPlayer.Character then table.insert(filter, LocalPlayer.Character) end
-	local boat = select(1, FindActiveSleighBoat())
+	local boat = select(1, FindOwnedBoatSeat())
 	if boat then table.insert(filter, boat) end
 	params.FilterDescendantsInstances = filter
 
@@ -627,7 +618,7 @@ local function StepBoatTravelToPos(targetPos, label, dt)
 	if (hrp.Position - targetPos).Magnitude <= 220 then return false end
 	if TrySmartPortalTravel(targetPos, "Go to Tiki", dt) then return true end
 
-	local boat, seat = FindActiveSleighBoat()
+	local boat, seat = FindOwnedBoatSeat()
 	if not boat or not seat then
 		local dealerPos = FindTikiBoatDealer()
 		local dDealer = (hrp.Position - dealerPos).Magnitude
@@ -640,23 +631,27 @@ local function StepBoatTravelToPos(targetPos, label, dt)
 			hrp.CFrame = CFrame.lookAt(nextPos, dealerPos)
 			return true
 		end
-		questStatusLabel = "Buy Sleigh"; SetTopBarStatus(questStatusLabel, 4)
-		BuySleighBoat()
+		questStatusLabel = "Buy Boat"; SetTopBarStatus(questStatusLabel, 4)
+		BuyBoatForSea()
 		return true
 	end
 
 	if hum.SeatPart ~= seat then
-		local dSeat = (hrp.Position - seat.Position).Magnitude
-		if dSeat > 10 then
-			local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-			questStatusLabel = "Board Sleigh"; SetTopBarStatus(questStatusLabel, 4)
-			SetNoClipCached()
-			local delta = seat.Position - hrp.Position
-			local nextPos = dSeat > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or seat.Position
+		local seatPos = seat.Position + Vector3.new(0, 2.5, 0)
+		local dSeat = (hrp.Position - seatPos).Magnitude
+		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
+		questStatusLabel = "Fly To Seat"; SetTopBarStatus(questStatusLabel, 4)
+		SetNoClipCached()
+		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
+		if dSeat > 5 then
+			local delta = seatPos - hrp.Position
+			local nextPos = dSeat > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or seatPos
 			hrp.CFrame = CFrame.lookAt(nextPos, seat.Position)
+		else
+			hrp.CFrame = CFrame.new(seatPos)
 		end
 		local now = os.clock()
-		if (now - boatState.lastSeatAt) >= 0.5 then
+		if (now - boatState.lastSeatAt) >= 0.35 then
 			boatState.lastSeatAt = now
 			pcall(function() seat:Sit(hum) end)
 		end
@@ -671,7 +666,7 @@ local function StepBoatTravelToPos(targetPos, label, dt)
 	seat.AssemblyLinearVelocity = moveVec
 	seat.Throttle = 1
 	boat:PivotTo(CFrame.lookAt(boatRoot.Position + moveVec * realDt, boatRoot.Position + Vector3.new(steerDir.X * 40, 0, steerDir.Z * 40)))
-	questStatusLabel = "Sleigh -> " .. tostring(label or "Sea"); SetTopBarStatus(questStatusLabel, 4)
+	questStatusLabel = "Boat -> " .. tostring(label or "Sea"); SetTopBarStatus(questStatusLabel, 4)
 	return true
 end
 
@@ -707,9 +702,7 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 		end
 		if not cakeQueenSleighCalled and not IsCutsceneActive() then
 			cakeQueenSleighCalled = true; cakeQueenCutsceneUntil = now + CAKE_QUEEN_CUTSCENE_WAIT
-			local sleigh = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("ChristmasSleigh")
-			if sleigh and sleigh:IsA("RemoteEvent") then pcall(function() sleigh:FireServer("Call") end) end
-			questStatusLabel = "Sleigh 12s"; SetTopBarStatus(questStatusLabel, 4); return true
+			questStatusLabel = "Wait " .. CAKE_QUEEN_CUTSCENE_WAIT .. "s"; SetTopBarStatus(questStatusLabel, 4); return true
 		end
 	end
 	return false
@@ -837,33 +830,6 @@ local function CheckEventOrNpcPresent(targetName)
 	return false, nil
 end
 
--- Toggle Image Loader (Roblox asset ID first, then verified PNG custom asset)
-local function IsPngBytes(raw)
-	if type(raw) ~= "string" or #raw < 8 then return false end
-	return raw:sub(1, 8) == "\137PNG\r\n\26\n"
-end
-
-local function ResolveToggleImage()
-	if TOGGLE_ROBLOX_ASSET_ID ~= "" then
-		return TOGGLE_ROBLOX_ASSET_ID
-	end
-	local bytes = HttpGetSafe(TOGGLE_IMAGE_URL)
-	if IsPngBytes(bytes) and type(writefile) == "function" then
-		local path = "tawxm_toggle.png"
-		if pcall(writefile, path, bytes) then
-			if type(getcustomasset) == "function" then
-				local okA, asset = pcall(getcustomasset, path)
-				if okA and type(asset) == "string" and asset ~= "" then return asset end
-			end
-			if type(getsynasset) == "function" then
-				local okS, asset = pcall(getsynasset, path)
-				if okS and type(asset) == "string" and asset ~= "" then return asset end
-			end
-		end
-	end
-	return ""
-end
-
 -- Auto-sizing Pill + Hold-to-Drag Toggle Button
 local TopHudLabel = nil
 do
@@ -879,7 +845,7 @@ do
 	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5); toggleBtn.Position = UDim2.new(0, 10, 0.5, 0)
 	toggleBtn.Size = UDim2.fromOffset(54, 54); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
 	toggleBtn.AutoButtonColor = false; toggleBtn.ScaleType = Enum.ScaleType.Crop
-	toggleBtn.Active = true; toggleBtn.Parent = sg
+	toggleBtn.Active = true; toggleBtn.Image = TOGGLE_ROBLOX_ASSET_ID; toggleBtn.Parent = sg
 	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
 
 	local idleGrad = ColorSequence.new({
@@ -902,9 +868,21 @@ do
 	local fallbackLbl = Instance.new("TextLabel")
 	fallbackLbl.Size = UDim2.fromScale(1, 1); fallbackLbl.BackgroundTransparency = 1
 	fallbackLbl.Font = Enum.Font.GothamBold; fallbackLbl.TextSize = 14; fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
-	fallbackLbl.Text = "UI"; fallbackLbl.Visible = true; fallbackLbl.Parent = toggleBtn
+	fallbackLbl.Text = "UI"; fallbackLbl.Visible = false; fallbackLbl.Parent = toggleBtn
 
-	-- Auto-width Pill
+	task.spawn(function()
+		for _ = 1, 12 do
+			task.wait(0.35)
+			if not toggleBtn.Parent then return end
+			if toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero then
+				fallbackLbl.Visible = false; return
+			end
+		end
+		if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
+			fallbackLbl.Visible = true
+		end
+	end)
+
 	local frame = Instance.new("Frame")
 	frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0); frame.Position = UDim2.new(0.5, 0, 0, 6)
 	frame.AutomaticSize = Enum.AutomaticSize.X; frame.Size = UDim2.fromOffset(0, 32)
@@ -941,22 +919,6 @@ do
 	lbl.TextColor3 = Color3.fromRGB(224, 242, 254); lbl.Text = "tawxm"; lbl.Parent = frame
 	TopHudLabel = lbl
 
-	task.spawn(function()
-		local imgId = ResolveToggleImage()
-		if imgId ~= "" and toggleBtn.Parent then
-			toggleBtn.Image = imgId
-			for _ = 1, 12 do
-				task.wait(0.35)
-				if not toggleBtn.Parent then return end
-				if toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero then
-					fallbackLbl.Visible = false; return
-				end
-			end
-		end
-		fallbackLbl.Visible = true
-	end)
-
-	-- Hold-to-Drag (must hold >= 0.25s before dragging)
 	local HOLD_TO_DRAG_SEC = 0.25
 	local activeInput = nil
 	local pressClock = 0
@@ -966,11 +928,8 @@ do
 
 	toggleBtn.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			activeInput = input
-			pressClock = os.clock()
-			dragStartPos = input.Position
-			btnStartPos = toggleBtn.Position
-			isDragging = false
+			activeInput = input; pressClock = os.clock(); dragStartPos = input.Position
+			btnStartPos = toggleBtn.Position; isDragging = false
 		end
 	end)
 
@@ -979,8 +938,7 @@ do
 			local held = os.clock() - pressClock
 			local delta = input.Position - dragStartPos
 			if not isDragging and held >= HOLD_TO_DRAG_SEC and delta.Magnitude >= 4 then
-				isDragging = true
-				btnStroke.Thickness = 3.2
+				isDragging = true; btnStroke.Thickness = 3.2
 			end
 			if isDragging then
 				toggleBtn.Position = UDim2.new(
@@ -994,11 +952,9 @@ do
 	UserInputService.InputEnded:Connect(function(input)
 		if activeInput and input == activeInput then
 			local wasDragging = isDragging
-			activeInput = nil
-			isDragging = false
-			btnStroke.Thickness = 2.2
-			if not wasDragging then
-				if FluentWindow and FluentWindow.Minimize then pcall(function() FluentWindow:Minimize() end) end
+			activeInput = nil; isDragging = false; btnStroke.Thickness = 2.2
+			if not wasDragging and FluentWindow and FluentWindow.Minimize then
+				pcall(function() FluentWindow:Minimize() end)
 			end
 		end
 	end)
@@ -1654,14 +1610,6 @@ local function HopToServer(targetName, immediate)
 	if immediate then hopAttemptedThisServer, hopInFlight, busy = false, false, false; hopGeneration = hopGeneration + 1 end
 	if hopInFlight or busy then return false end
 	if CheckBossSeaMismatch(targetName, immediate) then return false end
-	if IsEventTarget(targetName) then
-		local okEvt, evtLabel = CheckEventOrNpcPresent(targetName)
-		if okEvt then SetHopNotice(evtLabel or targetName, 4); return false end
-	end
-	if IsBossTarget(targetName) then
-		local _, isAlive = FindLiveBoss(targetName)
-		if isAlive then SetHopNotice("Boss alive", 4); return false end
-	end
 	SyncAutoLoadQueue()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
@@ -1721,7 +1669,7 @@ local function GetCastleRaidStatus()
 end
 
 local lastRaidHopAt = 0
-local function StepAutoRaidPirateHop(dt)
+local function StepCastleRaidLogic(dt, allowHop)
 	local _, _, hrp = GetCharState()
 	if not hrp then return end
 
@@ -1733,6 +1681,11 @@ local function StepAutoRaidPirateHop(dt)
 	local raidCount, raidPart, raidName = GetCastleRaidStatus()
 	if raidCount > 0 and IsModelAlive(raidPart) then
 		StepFollowTarget(raidPart, "Raid " .. tostring(raidName or "Castle"), dt)
+		return
+	end
+
+	if not allowHop then
+		questStatusLabel = "Wait Raid"; SetTopBarStatus(questStatusLabel, 4)
 		return
 	end
 
@@ -2087,8 +2040,8 @@ if Fluent then
 
 		-- Setting Tab
 		local SecSetting = Tabs.Setting:AddSection("Travel & Combat")
-		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
-		SecSetting:AddInput("ScriptUrl", { Title = "Script URL", Default = Config.ScriptUrl, Placeholder = "https://...", Finished = true, Callback = function(v) Config.ScriptUrl = tostring(v or ""); SaveConfig(); SyncAutoLoadQueue() end })
+		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = true, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
+		SecSetting:AddInput("ScriptUrl", { Title = "Script URL", Default = DEFAULT_AUTOLOAD_SCRIPT, Placeholder = DEFAULT_AUTOLOAD_SCRIPT, Finished = true, Callback = function(_) Config.ScriptUrl = DEFAULT_AUTOLOAD_SCRIPT; SaveConfig(); SyncAutoLoadQueue() end })
 		UI_Toggles.UseIslandPortals = SecSetting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end })
 		UI_Toggles.UseBoatForSeaEvent = SecSetting:AddToggle("UseBoatForSeaEvent", { Title = "Use boat when tween to sea event island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); SaveConfig() end })
 		UI_Toggles.FastAttack = SecSetting:AddToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
@@ -2126,7 +2079,7 @@ task.spawn(function()
 
 		SetTopBarWorking(Config.AutoHop == true or hopInFlight == true or Config.AutoPirate == true)
 
-		local hasTargetHere = (isBoss and isBossAlive) or (isEvent and eventOk) or isHaki
+		local hasTargetHere = (isBoss and isBossAlive) or (isEvent and eventOk)
 		if hasTargetHere or not Config.AutoHop or seaMismatch then checkMissingSince = nil
 		elseif not checkMissingSince then checkMissingSince = now end
 
@@ -2134,11 +2087,6 @@ task.spawn(function()
 			SetTopBarText(hopNoticeText)
 		elseif not seaMismatch then
 			if now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarText(seaNoticeText)
-			elseif Config.AutoHop and isHaki then
-				if not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
-					lastHopTry = now; task.spawn(function() HopToServer(targetName, false) end)
-				end
-				SetTopBarText(activeBuyLabel or ("Hop " .. targetName))
 			elseif Config.AutoHop and checkMissingSince then
 				local remain = math.max(0, math.ceil(5 - (now - checkMissingSince)))
 				if remain > 0 then SetTopBarText("Chk " .. tostring(remain) .. "s")
@@ -2197,7 +2145,10 @@ RunService.Heartbeat:Connect(function(dt)
 			StepTweenToMirage(dt)
 		elseif Config.AutoPirate then
 			if StepExitCursedShipIfNeeded(dt) then return end
-			StepAutoRaidPirateHop(dt)
+			StepCastleRaidLogic(dt, true)
+		elseif Config.AutoFarmTarget and Config.HopTarget == "Raid Castle" then
+			if StepExitCursedShipIfNeeded(dt) then return end
+			StepCastleRaidLogic(dt, Config.AutoHop == true)
 		elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
 			local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
 			if not isCursedCaptain and StepExitCursedShipIfNeeded(dt) then return end
