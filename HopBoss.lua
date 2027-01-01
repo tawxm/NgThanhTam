@@ -23,7 +23,7 @@ local CAKE_PRINCE_DOUGH_POS = Vector3.new(-2134.81, 70.46, -12400.38)
 local CAKE_QUEEN_SLEIGH_DIST = 260
 local CAKE_QUEEN_SPAWN_DELAY = 30
 local CAKE_QUEEN_CUTSCENE_WAIT = 8
-local HYDRA_PORTAL_POS = Vector3.new(5661.5, 1013.0, -334.9)
+local HYDRA_PORTAL_POS = Vector3.new(5714.06, 19.27, 255.34)
 local WATERFALL_PORTAL_POS = Vector3.new(-5092.0, 314.5, -3155.0)
 local YAMA_SHRINE_POS = Vector3.new(7527.0, 338.0, -2865.0)
 local CURSED_SHIP_ENTER_POS = Vector3.new(-6501.80, 85.01, -123.81)
@@ -192,6 +192,10 @@ local function LoadConfig()
 			end
 		end
 	end
+	Config.AutoHop = false
+	Config.AutoYamaHop = false
+	Config.AutoTushitaHop = false
+	Config.AutoPullLever = false
 end
 
 LoadConfig()
@@ -246,7 +250,6 @@ end)
 
 SyncAutoLoadQueue()
 
--- Runtime state (giu nguyen system hop)
 local joinServerClock = os.clock()
 local busy = false
 local hopInFlight = false
@@ -271,6 +274,7 @@ local cakeQueenSleighCalled = false
 local cakeQueenCutsceneUntil = 0
 local hopStatusOverride = nil
 local hopStatusUntil = 0
+local tushitaPortalEntered = false
 
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
@@ -358,7 +362,6 @@ local function FindToolAnywhere(name)
 	return nil
 end
 
--- Check item qua RF/GetAllItemValues (chi doc) + fallback getgc / tool
 local ITEM_IDS = {
 	[135] = "Yama", [1202] = "Yama",
 	[136] = "Tushita", [1203] = "Tushita",
@@ -554,7 +557,6 @@ local function GetMoonPercent()
 	return map[phase] or 0
 end
 
--- Mirage & Blue Gear & Temple Door (Auto Pull Lever)
 local function FindMirageIsland()
 	local map = workspace:FindFirstChild("Map")
 	local origin = workspace:FindFirstChild("_WorldOrigin")
@@ -626,7 +628,6 @@ local function ForceFirstPersonAndAimMoon()
 	end
 end
 
--- Server Uptime (chi dung DistributedGameTime)
 local function GetServerUptimeSec()
 	local d = tonumber(workspace.DistributedGameTime) or 0
 	if d > 0 then return math.floor(d) end
@@ -669,7 +670,6 @@ local function CheckEventOrNpcPresent(targetName)
 	return false, nil
 end
 
--- HUD
 local TopHudLabel = nil
 do
 	local parentGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -802,7 +802,6 @@ end
 
 print("[tawxm] Step 3: HUD OK")
 
--- Tool & Combat
 local toolClassCache = setmetatable({}, { __mode = "k" })
 local fruitRemoteCache = setmetatable({}, { __mode = "k" })
 local FRUIT_KW = { "fruit", "kitsune", "leopard", "dough", "dragon", "buddha", "magma", "light", "ice", "flame", "quake", "venom", "shadow", "control", "spirit", "mammoth", "trex", "portal", "rumble", "sound", "blizzard", "gas", "yeti", "gravity", "phoenix" }
@@ -935,7 +934,6 @@ local function IsBossTarget(name) return BossTargets[name] == true end
 local function IsHakiColorTarget(name) return HakiColorTargets[name] == true end
 local function IsEventTarget(name) return EventTargets[name] == true end
 
--- Cake Prince check
 local lastCakeSpawnerCheck = 0
 local cachedCakeSpawnerText = "Unknown"
 local function GetCakePrinceSpawnerStatus()
@@ -1171,19 +1169,26 @@ local function TravelToSea(requiredSea)
 	return true
 end
 
-local function CheckBossSeaMismatch(targetName)
+local function CanAutoSeaTravel(targetName, immediate)
+	if immediate == true then return true end
+	if Config.AutoHop == true and Config.HopTarget == targetName then return true end
+	return false
+end
+
+local function CheckBossSeaMismatch(targetName, immediate)
 	if not IsBossTarget(targetName) then return false end
 	local requiredSea = BossSeaMap[targetName]
 	if not requiredSea then return false end
 	local currentSea = GetCurrentSea()
 	if currentSea ~= "Unknown Sea" and currentSea ~= requiredSea then
-		TravelToSea(requiredSea)
-		return true
+		if CanAutoSeaTravel(targetName, immediate) then
+			TravelToSea(requiredSea)
+			return true
+		end
 	end
 	return false
 end
 
--- System hop giu nguyen
 local function FetchServer(targetName, forceFresh)
 	local aliases = ApiTargetAliases[targetName] or { targetName }
 	for _, apiName in ipairs(aliases) do
@@ -1231,13 +1236,14 @@ local function SkipFailedJobAndHop(reason)
 end
 
 local function HopToServer(targetName, immediate)
+	if not immediate and not Config.AutoHop then return false end
 	if immediate then
 		hopAttemptedThisServer = false; hopInFlight = false; busy = false
 		hopGeneration = hopGeneration + 1
 	end
 	if hopInFlight or busy then return false end
 	if not immediate and hopAttemptedThisServer then return false end
-	if CheckBossSeaMismatch(targetName) then return false end
+	if CheckBossSeaMismatch(targetName, immediate) then return false end
 	if IsEventTarget(targetName) then
 		local okEvt, evtLabel = CheckEventOrNpcPresent(targetName)
 		if okEvt then SetTopBarText(evtLabel or targetName); return false end
@@ -1296,7 +1302,6 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
 	if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Hop error") end
 end)
 
--- Combat
 local lastAtk, lastFruit, lastGun, lastVal2 = 0, 0, 0, 0
 local function CollectNearbyEnemies(hrp)
 	local enemies = workspace:FindFirstChild("Enemies")
@@ -1428,44 +1433,80 @@ local function CanRunAutoPirate()
 	return hrp and (hrp.Position - CASTLE_POS).Magnitude < 2500
 end
 
--- Yama & Tushita
-local lastEliteProgressCheck, cachedEliteProgress, lastEliteQuestTry = 0, 0, 0
-local function GetEliteProgress()
-	local now = os.clock()
-	if (now - lastEliteProgressCheck) < 2.0 then return cachedEliteProgress end
-	lastEliteProgressCheck = now
-	local commF = GetCommF()
-	if commF then
-		local ok, p = pcall(function() return commF:InvokeServer("EliteHunter", "Progress") end)
-		if ok and tonumber(p) then cachedEliteProgress = tonumber(p) end
+local ELITE_NAMES = { "Diablo", "Deandre", "Urban" }
+local lastEliteCheckAt = 0
+local cachedEliteProgress = 0
+local cachedEliteQuestText = ""
+local cachedEliteTargetName = nil
+
+local function ParseEliteNameFromQuest(questText)
+	local lower = string.lower(tostring(questText or ""))
+	if lower == "" then return nil end
+	for _, ename in ipairs(ELITE_NAMES) do
+		if lower:find(string.lower(ename), 1, true) then
+			return ename
+		end
 	end
-	return cachedEliteProgress
+	return nil
 end
 
-local ELITE_NAMES = { "diablo", "deandre", "urban" }
-local function FindLiveElite()
+local function RefreshEliteState(force)
+	local now = os.clock()
+	if not force and (now - lastEliteCheckAt) < 2.5 then
+		return cachedEliteProgress, cachedEliteTargetName, cachedEliteQuestText
+	end
+	lastEliteCheckAt = now
+
+	local commF = GetCommF()
+	if commF then
+		local okQ, qRes = pcall(function() return commF:InvokeServer("EliteHunter") end)
+		if okQ and qRes ~= nil then
+			cachedEliteQuestText = tostring(qRes)
+			local parsed = ParseEliteNameFromQuest(cachedEliteQuestText)
+			if parsed then
+				cachedEliteTargetName = parsed
+			end
+		end
+
+		local okP, pRes = pcall(function() return commF:InvokeServer("EliteHunter", "Progress") end)
+		if okP and tonumber(pRes) then
+			cachedEliteProgress = tonumber(pRes)
+		end
+	end
+
+	return cachedEliteProgress, cachedEliteTargetName, cachedEliteQuestText
+end
+
+local function FindLiveElite(wantedName)
 	local enemies = workspace:FindFirstChild("Enemies")
 	if not enemies then return nil, nil end
+
+	local wantedLower = wantedName and string.lower(tostring(wantedName)) or nil
+	if wantedLower and wantedLower ~= "" then
+		for _, obj in ipairs(enemies:GetChildren()) do
+			if obj:IsA("Model") and string.lower(obj.Name):find(wantedLower, 1, true) then
+				local hum, hrp = obj:FindFirstChildOfClass("Humanoid"), GetHRP(obj)
+				if hum and hrp and hum.Health > 0 then
+					return hrp, obj.Name
+				end
+			end
+		end
+	end
+
 	for _, obj in ipairs(enemies:GetChildren()) do
 		if obj:IsA("Model") then
 			local lower = string.lower(obj.Name)
 			for _, ename in ipairs(ELITE_NAMES) do
-				if lower:find(ename, 1, true) then
+				if lower:find(string.lower(ename), 1, true) then
 					local hum, hrp = obj:FindFirstChildOfClass("Humanoid"), GetHRP(obj)
-					if hum and hrp and hum.Health > 0 then return hrp, obj.Name end
+					if hum and hrp and hum.Health > 0 then
+						return hrp, obj.Name
+					end
 				end
 			end
 		end
 	end
 	return nil, nil
-end
-
-local function AcceptEliteQuest()
-	local now = os.clock()
-	if (now - lastEliteQuestTry) < 5 then return end
-	lastEliteQuestTry = now
-	local commF = GetCommF()
-	if commF then pcall(function() commF:InvokeServer("EliteHunter") end) end
 end
 
 local function FindRipIndra()
@@ -1506,13 +1547,14 @@ local function IsTorchLit(torch)
 end
 
 local function StepAutoYamaHop(dt)
+	if not Config.AutoYamaHop then return end
 	if HasItemFromRemote("Yama", false) then
 		questStatusLabel = "You already have Yama"
 		SetTopBarText(questStatusLabel)
 		SetToggleValue("AutoYamaHop", false)
 		return
 	end
-	local progress = GetEliteProgress()
+	local progress, eliteTargetName = RefreshEliteState(false)
 	if progress >= 30 then
 		questStatusLabel = "Get Yama (" .. tostring(progress) .. "/30)"
 		if StepGlideToPos(YAMA_SHRINE_POS, questStatusLabel, dt) then
@@ -1521,20 +1563,22 @@ local function StepAutoYamaHop(dt)
 		end
 		return
 	end
-	local elitePart, eliteName = FindLiveElite()
+	local elitePart, eliteName = FindLiveElite(eliteTargetName)
 	if elitePart then
-		AcceptEliteQuest(); EnsureWeaponEquipped()
-		StepFollowTarget(elitePart, "Elite " .. tostring(eliteName), dt)
+		EnsureWeaponEquipped()
+		StepFollowTarget(elitePart, "Elite " .. tostring(eliteName) .. " (" .. tostring(progress) .. "/30)", dt)
 		return
 	end
-	questStatusLabel = "Elite " .. tostring(progress) .. "/30 - Hop"
-	SetTopBarText(questStatusLabel)
-	if not hopInFlight and not hopAttemptedThisServer and os.clock() >= noServerRetryAt then
-		task.spawn(function() forceFreshNextHop = true; HopToServer("Dough King", false) end)
+	if eliteTargetName then
+		questStatusLabel = "Wait " .. eliteTargetName .. " (" .. tostring(progress) .. "/30)"
+	else
+		questStatusLabel = "Elite " .. tostring(progress) .. "/30 (enable Auto Hop)"
 	end
+	SetTopBarText(questStatusLabel)
 end
 
 local function StepAutoTushitaHop(dt)
+	if not Config.AutoTushitaHop then return end
 	if HasItemFromRemote("Tushita", false) then
 		questStatusLabel = "You already have Tushita"
 		SetTopBarText(questStatusLabel)
@@ -1543,26 +1587,31 @@ local function StepAutoTushitaHop(dt)
 	end
 	local ripPart = FindRipIndra()
 	if not ripPart then
-		questStatusLabel = "Hop rip_indra"
+		questStatusLabel = "No rip_indra (enable Auto Hop)"
 		SetTopBarText(questStatusLabel)
-		if not hopInFlight and not hopAttemptedThisServer and os.clock() >= noServerRetryAt then
-			task.spawn(function() forceFreshNextHop = true; HopToServer("rip_indra", false) end)
+		return
+	end
+	local char, hum, hrp = GetCharState()
+	if not char or not hum or not hrp then return end
+
+	local hasTorch = FindToolAnywhere("Torch") ~= nil
+	if not hasTorch and not tushitaPortalEntered then
+		local reachedPortal = StepApproachExactPos(HYDRA_PORTAL_POS, "Enter Tushita Portal", dt)
+		if reachedPortal then
+			tushitaPortalEntered = true
 		end
 		return
 	end
+
 	local torches = GetQuestTorches()
 	local nextTorchPos, nextTorchIdx
 	for i, t in ipairs(torches) do
 		if not IsTorchLit(t) then nextTorchPos, nextTorchIdx = GetTorchPos(t), i; break end
 	end
 	if not nextTorchPos then questStatusLabel = "Tushita torches lit"; SetTopBarText(questStatusLabel); return end
-	local char, hum, hrp = GetCharState()
-	if not char or not hum or not hrp then return end
 	EquipToolByName("Torch")
 	local reached = StepGlideToPos(nextTorchPos, "Torch " .. tostring(nextTorchIdx) .. "/5", dt)
-	if not reached and (hrp.Position - HYDRA_PORTAL_POS).Magnitude < 120 then
-		StepGlideToPos(WATERFALL_PORTAL_POS, "Portal -> Turtle", dt)
-	elseif reached then
+	if reached then
 		local qt = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Turtle") and workspace.Map.Turtle:FindFirstChild("QuestTorches")
 		if qt then
 			for _, d in ipairs(qt:GetDescendants()) do
@@ -1574,6 +1623,7 @@ local function StepAutoTushitaHop(dt)
 end
 
 local function StepAutoPullLever(dt)
+	if not Config.AutoPullLever then return end
 	if not HasItemFromRemote("Mirror Fractal", false) then
 		questStatusLabel = "You dont have Mirror Fractal"
 		SetTopBarText(questStatusLabel)
@@ -1596,12 +1646,8 @@ local function StepAutoPullLever(dt)
 
 	local island = FindMirageIsland()
 	if not island then
-		questStatusLabel = "Check mirage 5s -> Hop"
+		questStatusLabel = "No mirage (5s check)"
 		SetTopBarText(questStatusLabel)
-		if not hopInFlight and not hopAttemptedThisServer and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
-			lastHopTry = now
-			task.spawn(function() HopToServer("Mirage", false) end)
-		end
 		return
 	end
 
@@ -1640,7 +1686,6 @@ local function FormatHMS(sec)
 	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
 end
 
--- Fluent UI
 local fluentSrc = game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua")
 print("[tawxm] Step 4: Fluent bytes =", #fluentSrc)
 local Fluent = loadstring(fluentSrc)()
@@ -1703,7 +1748,7 @@ Tabs.Hop:AddDropdown("HopTarget", {
 		Config.HopTarget = v
 		lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false
 		checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0
-		SaveConfig(); CheckBossSeaMismatch(v)
+		SaveConfig()
 	end,
 })
 UI_Toggles.AutoHop = Tabs.Hop:AddToggle("AutoHop", {
@@ -1714,7 +1759,7 @@ UI_Toggles.AutoHop = Tabs.Hop:AddToggle("AutoHop", {
 		checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
 		SetTopBarWorking(v or hopInFlight)
 		SaveConfig()
-		if v then CheckBossSeaMismatch(Config.HopTarget) end
+		if v then CheckBossSeaMismatch(Config.HopTarget, false) end
 	end,
 })
 Tabs.Hop:AddButton({
@@ -1749,7 +1794,7 @@ UI_Toggles.AutoYamaHop = Tabs.Farm:AddToggle("AutoYamaHop", {
 	Title = "Auto Yama (Hop)",
 	Default = Config.AutoYamaHop,
 	Callback = function(v)
-		Config.AutoYamaHop = v; lastEliteProgressCheck = 0; itemValuesCache.at = 0; hopAttemptedThisServer = false
+		Config.AutoYamaHop = v; lastEliteCheckAt = 0; cachedEliteTargetName = nil; itemValuesCache.at = 0; hopAttemptedThisServer = false
 		SaveConfig()
 		if v then
 			task.spawn(function()
@@ -1764,7 +1809,7 @@ UI_Toggles.AutoTushitaHop = Tabs.Farm:AddToggle("AutoTushitaHop", {
 	Title = "Auto Tushita (Hop)",
 	Default = Config.AutoTushitaHop,
 	Callback = function(v)
-		Config.AutoTushitaHop = v; itemValuesCache.at = 0; hopAttemptedThisServer = false
+		Config.AutoTushitaHop = v; tushitaPortalEntered = false; itemValuesCache.at = 0; hopAttemptedThisServer = false
 		SaveConfig()
 		if v then
 			task.spawn(function()
@@ -1853,7 +1898,7 @@ task.spawn(function()
 		local isBoss = IsBossTarget(targetName)
 		local isEvent = IsEventTarget(targetName)
 		local isHaki = IsHakiColorTarget(targetName)
-		local seaMismatch = isBoss and CheckBossSeaMismatch(targetName) or false
+		local seaMismatch = (Config.AutoHop and isBoss) and CheckBossSeaMismatch(targetName, false) or false
 
 		local _, isBossAlive = nil, false
 		if not seaMismatch and isBoss then _, isBossAlive = FindLiveBoss(targetName) end
@@ -1916,7 +1961,6 @@ RunService.Heartbeat:Connect(function(dt)
 		if StepExitCursedShipIfNeeded(dt) then return end
 		StepAutoTushitaHop(dt)
 	elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
-		if CheckBossSeaMismatch(Config.HopTarget) then return end
 		local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
 		if not isCursedCaptain and StepExitCursedShipIfNeeded(dt) then return end
 		EnsureWeaponEquipped()
