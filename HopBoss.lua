@@ -65,6 +65,8 @@ local PORTAL_ROUTES = {
 	["Tiki->SeaCastle"] = { Name = "TikiToSea", Entrance = CONG.TikiToSea, Dest = CONG.SeaToTiki },
 }
 
+local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
+
 local Config = {
 	AutoHop = false,
 	HopTarget = "Dough King",
@@ -75,6 +77,7 @@ local Config = {
 	AutoFarmTarget = false,
 	AutoPirate = false,
 	TweenToMirage = false,
+	SelectedHakiColor = "Pure Red",
 	AutoBuyHakiColor = false,
 	AutoYamaHop = false,
 	AutoTushitaHop = false,
@@ -273,7 +276,6 @@ local function SetTopBarStatus(txt, dur)
 	SetTopBarText(hopStatusOverride)
 end
 
--- Mọi thông báo chỉ gửi lên thanh ngang (5s), không gửi Fluent popup
 local function NotifyFluent(_title, content, duration)
 	SetTopBarStatus(content, duration or 5)
 end
@@ -563,8 +565,7 @@ local function IsPlayerOnMirageIsland(island)
 	if not island then return false end
 	local _, _, hrp = GetCharState()
 	if not hrp then return false end
-	local center = island:GetPivot().Position
-	return (hrp.Position - center).Magnitude <= 950
+	return (hrp.Position - island:GetPivot().Position).Magnitude <= 950
 end
 
 local function FindBlueGear(island)
@@ -1041,6 +1042,27 @@ end
 
 local function NormalizeColorName(s) return string.lower(tostring(s or "")):gsub("[%s_%-]", "") end
 
+local function LearnHakiColorViaCommE(colorName)
+	local commE = GetCommE()
+	local okAny = false
+	if commE then
+		local payloads = {
+			{ "ColorChange", colorName },
+			{ "BuyHakiColor", colorName },
+			{ "ColorsDealer", colorName },
+			{ "AuraColor", colorName },
+			{ "HakiColor", colorName },
+		}
+		for _, p in ipairs(payloads) do
+			local ok = pcall(function() commE:FireServer(table.unpack(p)) end)
+			if ok then okAny = true end
+		end
+	end
+	local r = InvokeCommF("ColorsDealer", "2")
+	if r == true then okAny = true end
+	return okAny
+end
+
 local function DealerMatchesTarget(targetColor)
 	local commF = GetCommF()
 	if not commF then return false, nil end
@@ -1117,22 +1139,24 @@ local function StepFollowTarget(targetPart, label, dt)
 	hrp.CFrame = CFrame.lookAt(nextPos, targetPart.Position)
 end
 
-local function StepAutoBuyHakiColor(dt)
+local function StepAutoBuyHakiColor(dt, forceOnce)
 	activeBuyLabel = nil
-	if not Config.AutoBuyHakiColor then return end
-	local colorName = Config.HopTarget
+	if not forceOnce and not Config.AutoBuyHakiColor then return end
+	local colorName = Config.SelectedHakiColor
 	if not IsHakiColorTarget(colorName) then return end
-	if boughtHakiSession[colorName] then activeBuyLabel = "Bought " .. colorName; SetTopBarStatus(activeBuyLabel, 5); return end
+	if boughtHakiSession[colorName] and not forceOnce then
+		activeBuyLabel = "Bought " .. colorName; SetTopBarStatus(activeBuyLabel, 5); return
+	end
 	local _, npcPos = FindBaristaNpc()
 	if not npcPos then activeBuyLabel = "Haki: Wait Barista"; SetTopBarStatus(activeBuyLabel, 5); return end
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return end
-	if TrySmartPortalTravel(npcPos, "Buy " .. colorName, dt) then return end
+	if TrySmartPortalTravel(npcPos, "Barista " .. colorName, dt) then return end
 	local now = os.clock()
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	local targetPos = npcPos + Vector3.new(0, 4, 0)
 	local delta = targetPos - hrp.Position
-	activeBuyLabel = "Buy " .. colorName; SetTopBarStatus(activeBuyLabel, 5)
+	activeBuyLabel = "Fly Barista -> " .. colorName; SetTopBarStatus(activeBuyLabel, 5)
 	if delta.Magnitude > 9 then
 		local maxStep = Config.GlideSpeed * realDt
 		local nextPos = delta.Magnitude > maxStep and (hrp.Position + delta.Unit * maxStep) or targetPos
@@ -1140,15 +1164,15 @@ local function StepAutoBuyHakiColor(dt)
 		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 		hrp.CFrame = CFrame.lookAt(nextPos, npcPos); return
 	end
-	if (now - lastDealerCheck) < 2.0 then return end
+	if not forceOnce and (now - lastDealerCheck) < 2.0 then return end
 	lastDealerCheck = now
 	local matched, info = DealerMatchesTarget(colorName)
-	if (now - lastBuyInvoke) >= 2.0 then
+	if forceOnce or (now - lastBuyInvoke) >= 2.0 then
 		lastBuyInvoke = now
-		local r1 = InvokeCommF("ColorsDealer", "2")
-		if matched or r1 == true then
+		local okLearn = LearnHakiColorViaCommE(colorName)
+		if matched or okLearn then
 			boughtHakiSession[colorName] = true
-			activeBuyLabel = "Bought " .. colorName
+			activeBuyLabel = "Learned " .. colorName
 			SetTopBarStatus(activeBuyLabel, 5)
 			return
 		end
@@ -1169,8 +1193,7 @@ local function StepTweenToMirage(dt)
 	end
 	local topPos = GetMirageHighestPos(island)
 	if not topPos then return end
-	local reached = StepGlideToPos(topPos, "Tween to Mirage", dt)
-	if reached then
+	if StepGlideToPos(topPos, "Tween to Mirage", dt) then
 		questStatusLabel = "Arrived Mirage Island"; SetTopBarStatus(questStatusLabel, 5)
 	end
 end
@@ -1777,8 +1800,9 @@ else
 			end,
 		})
 
-		-- Farm Tab
-		UI_Toggles.AutoFarmTarget = Tabs.Farm:AddToggle("AutoFarmTarget", {
+		-- Farm Tab (Sections: Main, Island, Items, Buy Haki Color)
+		local SecFarm = Tabs.Farm:AddSection("Farm")
+		UI_Toggles.AutoFarmTarget = SecFarm:AddToggle("AutoFarmTarget", {
 			Title = "Auto Farm Target", Default = Config.AutoFarmTarget,
 			Callback = function(v)
 				Config.AutoFarmTarget = (v == true)
@@ -1786,11 +1810,13 @@ else
 				SaveConfig()
 			end,
 		})
-		UI_Toggles.AutoPirate = Tabs.Farm:AddToggle("AutoPirate", {
+		UI_Toggles.AutoPirate = SecFarm:AddToggle("AutoPirate", {
 			Title = "Auto Pirate", Default = Config.AutoPirate,
 			Callback = function(v) Config.AutoPirate = (v == true); SaveConfig() end,
 		})
-		UI_Toggles.TweenToMirage = Tabs.Farm:AddToggle("TweenToMirage", {
+
+		local SecIsland = Tabs.Farm:AddSection("Island")
+		UI_Toggles.TweenToMirage = SecIsland:AddToggle("TweenToMirage", {
 			Title = "Tween to mirage island", Default = Config.TweenToMirage,
 			Callback = function(v)
 				Config.TweenToMirage = (v == true)
@@ -1801,34 +1827,61 @@ else
 				SaveConfig()
 			end,
 		})
-		UI_Toggles.AutoBuyHakiColor = Tabs.Farm:AddToggle("AutoBuyHakiColor", {
-			Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor,
+
+		local SecItems = Tabs.Farm:AddSection("Items")
+		UI_Toggles.AutoPullLever = SecItems:AddToggle("AutoPullLever", {
+			Title = "Auto Pull Lever", Default = Config.AutoPullLever,
 			Callback = function(v)
-				Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0
-				activeBuyLabel = Config.AutoBuyHakiColor and ("Haki Check " .. tostring(Config.HopTarget)) or nil
-				SetTopBarStatus(activeBuyLabel or "tawxm", 5); SaveConfig()
+				Config.AutoPullLever = (v == true)
+				leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false
+				SaveConfig()
 			end,
 		})
-		UI_Toggles.AutoYamaHop = Tabs.Farm:AddToggle("AutoYamaHop", {
+		UI_Toggles.AutoYamaHop = SecItems:AddToggle("AutoYamaHop", {
 			Title = "Auto Yama Sea 3", Default = Config.AutoYamaHop,
 			Callback = function(v)
 				Config.AutoYamaHop = (v == true); SaveConfig()
 				if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end
 			end,
 		})
-		UI_Toggles.AutoTushitaHop = Tabs.Farm:AddToggle("AutoTushitaHop", {
+		UI_Toggles.AutoTushitaHop = SecItems:AddToggle("AutoTushitaHop", {
 			Title = "Auto Tushita Sea 3", Default = Config.AutoTushitaHop,
 			Callback = function(v)
 				Config.AutoTushitaHop = (v == true); SaveConfig()
 				if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end
 			end,
 		})
-		UI_Toggles.AutoPullLever = Tabs.Farm:AddToggle("AutoPullLever", {
-			Title = "Auto Pull Lever", Default = Config.AutoPullLever,
+
+		local SecHaki = Tabs.Farm:AddSection("Buy Haki Color")
+		SecHaki:AddDropdown("SelectedHakiColor", {
+			Title = "Haki Color", Values = HakiColorOptions, Multi = false, Default = Config.SelectedHakiColor,
 			Callback = function(v)
-				Config.AutoPullLever = (v == true)
-				leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false
+				Config.SelectedHakiColor = v
+				lastDealerCheck = 0
 				SaveConfig()
+			end,
+		})
+		UI_Toggles.AutoBuyHakiColor = SecHaki:AddToggle("AutoBuyHakiColor", {
+			Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor,
+			Callback = function(v)
+				Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0
+				activeBuyLabel = Config.AutoBuyHakiColor and ("Barista -> " .. tostring(Config.SelectedHakiColor)) or nil
+				SetTopBarStatus(activeBuyLabel or "tawxm", 5); SaveConfig()
+			end,
+		})
+		SecHaki:AddButton({
+			Title = "Fly Barista & Learn Haki",
+			Callback = function()
+				task.spawn(function()
+					for _ = 1, 20 do
+						local _, npcPos = FindBaristaNpc()
+						local _, _, hrp = GetCharState()
+						if hrp and npcPos and (hrp.Position - npcPos).Magnitude <= 10 then break end
+						StepAutoBuyHakiColor(0.05, true)
+						task.wait(0.05)
+					end
+					StepAutoBuyHakiColor(0.05, true)
+				end)
 			end,
 		})
 
@@ -1993,9 +2046,9 @@ RunService.Heartbeat:Connect(function(dt)
 				lockedBossPart = nil
 				cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
 			end
-		elseif Config.AutoBuyHakiColor and IsHakiColorTarget(Config.HopTarget) then
+		elseif Config.AutoBuyHakiColor then
 			if StepExitCursedShipIfNeeded(dt) then return end
-			StepAutoBuyHakiColor(dt)
+			StepAutoBuyHakiColor(dt, false)
 		else
 			lockedBossPart, activeBuyLabel = nil, nil
 		end
