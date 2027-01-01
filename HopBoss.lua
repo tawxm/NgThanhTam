@@ -55,6 +55,11 @@ local ISLAND_CENTERS = {
 	{ Name = "Jungle", Pos = Vector3.new(-1249.0, 12.0, 342.0) },
 }
 
+local ISLAND_CENTER_BY_NAME = {}
+for _, isl in ipairs(ISLAND_CENTERS) do
+	ISLAND_CENTER_BY_NAME[isl.Name] = isl.Pos
+end
+
 local PORTAL_ROUTES = {
 	["SeaCastle->Hydra"] = { Name = "SeaToHydra", DestIsland = "Hydra", Entrance = CONG.SeaToHydra, Dest = CONG.HydraToSea },
 	["Hydra->SeaCastle"] = { Name = "HydraToSea", DestIsland = "SeaCastle", Entrance = CONG.HydraToSea, Dest = CONG.SeaToHydra },
@@ -98,7 +103,7 @@ local Config = {
 	AutoEquipWhenFarming = true,
 	DebugGun = false,
 	UseIslandPortals = true,
-	PortalMinDist = 1800,
+	PortalMinDist = 1400,
 	UseBoatForSeaEvent = false,
 
 	EspPlayers = false,
@@ -272,7 +277,7 @@ local UI_Toggles = {}
 
 local function SetHopNotice(txt, dur)
 	hopNoticeText = tostring(txt or "")
-	hopNoticeUntil = os.clock() + (tonumber(dur) or 6)
+	hopNoticeUntil = os.clock() + (tonumber(dur) or 8)
 	SetTopBarText(hopNoticeText)
 end
 
@@ -431,18 +436,35 @@ local function FindNearestIslandName(pos)
 	return bestName, bestDist
 end
 
+-- Smart Portal Routing (prefers connected portal island if target is near one)
 local function FindPortalRoute(fromPos, targetPos)
 	local fromIsland = FindNearestIslandName(fromPos)
-	local toIsland = FindNearestIslandName(targetPos)
-	if not fromIsland or not toIsland or fromIsland == toIsland then return nil end
-	local directKey = fromIsland .. "->" .. toIsland
+	local toIsland, distToCenter = FindNearestIslandName(targetPos)
+	if not fromIsland or not toIsland then return nil end
+
+	local connectedIsland = toIsland
+	if not PORTAL_ROUTES[fromIsland .. "->" .. connectedIsland] and not PORTAL_ROUTES[fromIsland .. "->SeaCastle"] then
+		local bestLinked, bestLinkedDist = nil, math.huge
+		for _, isl in ipairs(ISLAND_CENTERS) do
+			if PORTAL_ROUTES[fromIsland .. "->" .. isl.Name] then
+				local d = (isl.Pos - targetPos).Magnitude
+				if d < bestLinkedDist then bestLinkedDist = d; bestLinked = isl.Name end
+			end
+		end
+		if bestLinked and bestLinkedDist < (distToCenter or math.huge) + 1200 then
+			connectedIsland = bestLinked
+		end
+	end
+
+	if fromIsland == connectedIsland then return nil end
+	local directKey = fromIsland .. "->" .. connectedIsland
 	if PORTAL_ROUTES[directKey] then return PORTAL_ROUTES[directKey] end
-	if toIsland == "SeaCastle" then return PORTAL_ROUTES[fromIsland .. "->SeaCastle"] end
-	if fromIsland == "SeaCastle" then return PORTAL_ROUTES["SeaCastle->" .. toIsland] end
+	if connectedIsland == "SeaCastle" then return PORTAL_ROUTES[fromIsland .. "->SeaCastle"] end
+	if fromIsland == "SeaCastle" then return PORTAL_ROUTES["SeaCastle->" .. connectedIsland] end
 	return nil
 end
 
-local portalState = { lastUseAt = 0, holdUntil = 0, lastPos = nil, lastRouteName = nil, stuckCount = 0 }
+local portalState = { lastUseAt = 0, holdUntil = 0, lastPos = nil, lastRouteName = nil, stuckCount = 0, arrivedDestIsland = nil, arrivedAt = 0 }
 
 local function TrySmartPortalTravel(targetPos, label, dt)
 	if not Config.UseIslandPortals or not targetPos then return false end
@@ -453,7 +475,10 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 	if now < portalState.holdUntil then
 		local moved = portalState.lastPos and (hrp.Position - portalState.lastPos).Magnitude or 0
 		if moved > 450 then
-			portalState.holdUntil = 0; portalState.stuckCount = 0; return false
+			portalState.holdUntil = 0; portalState.stuckCount = 0
+			portalState.arrivedDestIsland = portalState.lastRouteName and portalState.lastRouteName:match("->(.+)$") or FindNearestIslandName(hrp.Position)
+			portalState.arrivedAt = now
+			return false
 		end
 		SetNoClipCached()
 		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
@@ -461,15 +486,16 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 		return true
 	end
 
-	if (hrp.Position - targetPos).Magnitude < Config.PortalMinDist then return false end
 	local route = FindPortalRoute(hrp.Position, targetPos)
 	if not route then return false end
-	if (route.Dest - targetPos).Magnitude + 400 >= (hrp.Position - targetPos).Magnitude then return false end
+	local curIsland = FindNearestIslandName(hrp.Position)
+	if curIsland == route.DestIsland and (hrp.Position - targetPos).Magnitude < Config.PortalMinDist then return false end
+	if (route.Dest - targetPos).Magnitude + 500 >= (hrp.Position - targetPos).Magnitude and curIsland ~= "SeaCastle" then return false end
 
 	local distToPortal = (hrp.Position - route.Entrance).Magnitude
 	if distToPortal > 16 then
 		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-		questStatusLabel = "Go to " .. tostring(route.DestIsland or "Island"); SetTopBarStatus(questStatusLabel, 4)
+		questStatusLabel = "Portal -> " .. tostring(route.DestIsland or "Island"); SetTopBarStatus(questStatusLabel, 4)
 		SetNoClipCached()
 		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 		local delta = route.Entrance - hrp.Position
@@ -487,7 +513,7 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 			portalState.stuckCount = 0; portalState.holdUntil = 0; return false
 		end
 	end
-	questStatusLabel = "Go to " .. tostring(route.DestIsland or "Island"); SetTopBarStatus(questStatusLabel, 4)
+	questStatusLabel = "Portal -> " .. tostring(route.DestIsland or "Island"); SetTopBarStatus(questStatusLabel, 4)
 	return true
 end
 
@@ -792,21 +818,38 @@ local function CheckEventOrNpcPresent(targetName)
 	return false, nil
 end
 
+-- Toggle Image Loader (tries direct asset, custom file, and executor helpers)
 local function ResolveToggleImage()
-	if type(writefile) == "function" and type(getcustomasset) == "function" then
-		local okGet, bytes = pcall(function() return game:HttpGet(TOGGLE_IMAGE_URL) end)
-		if okGet and type(bytes) == "string" and #bytes > 200 then
+	local headers = { ["User-Agent"] = "Mozilla/5.0" }
+	local okGet, bytes = pcall(function()
+		if syn and type(syn.request) == "function" then
+			local r = syn.request({ Url = TOGGLE_IMAGE_URL, Method = "GET", Headers = headers })
+			return r and r.Body
+		elseif type(request) == "function" then
+			local r = request({ Url = TOGGLE_IMAGE_URL, Method = "GET", Headers = headers })
+			return r and r.Body
+		end
+		return game:HttpGet(TOGGLE_IMAGE_URL)
+	end)
+	if okGet and type(bytes) == "string" and #bytes > 200 then
+		if type(writefile) == "function" then
 			local path = "tawxm_toggle.png"
 			if pcall(writefile, path, bytes) then
-				local okAsset, asset = pcall(getcustomasset, path)
-				if okAsset and type(asset) == "string" and asset ~= "" then return asset end
+				if type(getcustomasset) == "function" then
+					local okA, asset = pcall(getcustomasset, path)
+					if okA and type(asset) == "string" and asset ~= "" then return asset end
+				end
+				if type(getsynasset) == "function" then
+					local okS, asset = pcall(getsynasset, path)
+					if okS and type(asset) == "string" and asset ~= "" then return asset end
+				end
 			end
 		end
 	end
 	return TOGGLE_IMAGE_URL
 end
 
--- Compact Top Bar & Toggle Button
+-- Balanced Top Bar & Large Toggle Button
 local TopHudLabel = nil
 do
 	local parentGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -817,14 +860,12 @@ do
 	sg.Name = "TawxmTopBar"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true; sg.DisplayOrder = 999
 	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; sg.Parent = parentGui
 
-	local frame = Instance.new("Frame")
-	frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0); frame.Position = UDim2.new(0.5, 0, 0, 6)
-	frame.Size = UDim2.fromOffset(185, 23); frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
-	frame.BackgroundTransparency = 0.08; frame.Parent = sg
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 11)
-
-	local pillStroke = Instance.new("UIStroke"); pillStroke.Thickness = 1.6; pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	pillStroke.Color = Color3.fromRGB(255, 255, 255); pillStroke.Parent = frame
+	local toggleBtn = Instance.new("ImageButton")
+	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5); toggleBtn.Position = UDim2.new(0, 10, 0.5, 0)
+	toggleBtn.Size = UDim2.fromOffset(52, 52); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
+	toggleBtn.AutoButtonColor = false; toggleBtn.ScaleType = Enum.ScaleType.Crop
+	toggleBtn.Parent = sg
+	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
 
 	local idleGrad = ColorSequence.new({
 		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(0, 119, 255)),
@@ -839,40 +880,47 @@ do
 		ColorSequenceKeypoint.new(1.00, Color3.fromRGB(202, 138, 4)),
 	})
 
-	local pillGrad = Instance.new("UIGradient"); pillGrad.Color = idleGrad; pillGrad.Parent = pillStroke
-
-	local dot = Instance.new("Frame")
-	dot.Size = UDim2.fromOffset(6, 6); dot.Position = UDim2.new(0, 7, 0.5, -3)
-	dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135); dot.BorderSizePixel = 0; dot.Parent = frame
-	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -20, 1, 0); lbl.Position = UDim2.new(0, 17, 0, 0); lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 9; lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextTruncate = Enum.TextTruncate.AtEnd; lbl.TextColor3 = Color3.fromRGB(224, 242, 254)
-	lbl.Text = "tawxm"; lbl.Parent = frame
-	TopHudLabel = lbl
-
-	local toggleBtn = Instance.new("ImageButton")
-	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5); toggleBtn.Position = UDim2.new(0, 10, 0.5, 0)
-	toggleBtn.Size = UDim2.fromOffset(36, 36); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
-	toggleBtn.AutoButtonColor = false; toggleBtn.ScaleType = Enum.ScaleType.Crop
-	toggleBtn.Parent = sg
-	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
-
-	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 1.8; btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 2.2; btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	btnStroke.Color = Color3.fromRGB(255, 255, 255); btnStroke.Parent = toggleBtn
 	local borderGrad = Instance.new("UIGradient"); borderGrad.Color = idleGrad; borderGrad.Parent = btnStroke
 
 	local fallbackLbl = Instance.new("TextLabel")
 	fallbackLbl.Size = UDim2.fromScale(1, 1); fallbackLbl.BackgroundTransparency = 1
-	fallbackLbl.Font = Enum.Font.GothamBold; fallbackLbl.TextSize = 10; fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
+	fallbackLbl.Font = Enum.Font.GothamBold; fallbackLbl.TextSize = 13; fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
 	fallbackLbl.Text = "UI"; fallbackLbl.Visible = false; fallbackLbl.Parent = toggleBtn
+
+	local frame = Instance.new("Frame")
+	frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0); frame.Position = UDim2.new(0.5, 0, 0, 6)
+	frame.Size = UDim2.fromOffset(148, 30); frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
+	frame.BackgroundTransparency = 0.08; frame.Parent = sg
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 13)
+
+	local pillStroke = Instance.new("UIStroke"); pillStroke.Thickness = 1.8; pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	pillStroke.Color = Color3.fromRGB(255, 255, 255); pillStroke.Parent = frame
+	local pillGrad = Instance.new("UIGradient"); pillGrad.Color = idleGrad; pillGrad.Parent = pillStroke
+
+	local dot = Instance.new("Frame")
+	dot.Size = UDim2.fromOffset(7, 7); dot.Position = UDim2.new(0, 8, 0.5, -3.5)
+	dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135); dot.BorderSizePixel = 0; dot.Parent = frame
+	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -22, 1, 0); lbl.Position = UDim2.new(0, 19, 0, 0); lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 10; lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd; lbl.TextColor3 = Color3.fromRGB(224, 242, 254)
+	lbl.Text = "tawxm"; lbl.Parent = frame
+	TopHudLabel = lbl
 
 	task.spawn(function()
 		local imgId = ResolveToggleImage()
 		if toggleBtn.Parent then toggleBtn.Image = imgId end
-		task.wait(2.2)
+		for _ = 1, 10 do
+			task.wait(0.35)
+			if not toggleBtn.Parent then return end
+			if toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero then
+				fallbackLbl.Visible = false; return
+			end
+		end
 		if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
 			fallbackLbl.Visible = true
 		end
@@ -1192,14 +1240,22 @@ end
 local lastBuyInvoke, lastDealerCheck = 0, 0
 local boughtHakiSession = {}
 
-local function StepGlideToPos(pos, label, dt, isSeaEvent)
+local function StepGlideToPos(pos, label, dt, isSeaEvent, fallbackIslandCenter)
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return false end
 	if isSeaEvent and StepBoatTravelToPos(pos, label, dt) then return false end
-	if TrySmartPortalTravel(pos, label, dt) then return false end
+	local goalPos = pos
+	if fallbackIslandCenter then
+		local islName = FindNearestIslandName(pos)
+		local center = islName and ISLAND_CENTER_BY_NAME[islName]
+		if center and (hrp.Position - pos).Magnitude > 900 then
+			goalPos = center
+		end
+	end
+	if TrySmartPortalTravel(goalPos, label, dt) then return false end
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	questStatusLabel = tostring(label or "Moving"); SetTopBarStatus(questStatusLabel, 4)
-	local targetPos = pos + Vector3.new(0, 3, 0)
+	local targetPos = goalPos + Vector3.new(0, 3, 0)
 	local delta = targetPos - hrp.Position
 	local dist = delta.Magnitude
 	SetNoClipCached()
@@ -1207,7 +1263,7 @@ local function StepGlideToPos(pos, label, dt, isSeaEvent)
 	if dist <= 8 then return true end
 	local maxStep = Config.GlideSpeed * realDt
 	local nextPos = dist > maxStep and (hrp.Position + delta.Unit * maxStep) or targetPos
-	hrp.CFrame = CFrame.lookAt(nextPos, pos)
+	hrp.CFrame = CFrame.lookAt(nextPos, goalPos)
 	return false
 end
 
@@ -1286,7 +1342,7 @@ local function StepTweenToMirage(dt)
 	if not island then questStatusLabel = "No Mirage"; SetTopBarStatus(questStatusLabel, 4); return end
 	if IsPlayerOnMirageIsland(island) then questStatusLabel = "On Mirage"; SetTopBarStatus(questStatusLabel, 4); return end
 	local topPos = GetMirageHighestPos(island)
-	if topPos and StepGlideToPos(topPos, "Mirage", dt, true) then
+	if topPos and StepGlideToPos(topPos, "Mirage", dt, true, true) then
 		questStatusLabel = "Arrived Mirage"; SetTopBarStatus(questStatusLabel, 4)
 	end
 end
@@ -1298,7 +1354,7 @@ local function TravelToSea(requiredSea)
 	if (now - lastSeaTravelAt) < 12 then return true end
 	lastSeaTravelAt = now; seaTravelAttempted = true
 	local msg = "TP " .. requiredSea
-	seaNoticeText = msg; seaNoticeUntil = now + 5; SetHopNotice(msg, 5)
+	seaNoticeText = msg; seaNoticeUntil = now + 5; SetHopNotice(msg, 6)
 	SyncAutoLoadQueue()
 	task.spawn(function() InvokeCommF(table.unpack(args)) end)
 	return true
@@ -1583,9 +1639,35 @@ local function GetCastleRaidStatus()
 	return count, bestPart, bestName
 end
 
-local function CanRunAutoPirate()
-	local sea = GetCurrentSea()
-	return sea == "Sea 3" or sea == "Unknown Sea" or IsRaidActive()
+local lastRaidHopAt = 0
+local function StepAutoRaidPirateHop(dt)
+	local _, _, hrp = GetCharState()
+	if not hrp then return end
+
+	if (hrp.Position - CASTLE_POS).Magnitude > 140 then
+		StepGlideToPos(CASTLE_POS, "Center Castle", dt, false)
+		return
+	end
+
+	local raidCount, raidPart, raidName = GetCastleRaidStatus()
+	if raidCount > 0 and IsModelAlive(raidPart) then
+		StepFollowTarget(raidPart, "Raid " .. tostring(raidName or "Castle"), dt)
+		return
+	end
+
+	local now = os.clock()
+	if not hopInFlight and not busy and (now - lastRaidHopAt) >= 6 then
+		lastRaidHopAt = now
+		SetHopNotice("No raid, hop...", 8)
+		task.spawn(function()
+			local jobId = FetchServer("Raid Castle", true)
+			if jobId then
+				TeleportToJobId(jobId, "RaidHop -> " .. string.sub(jobId, 1, 8))
+			else
+				SetHopNotice("No Raid srv", 6)
+			end
+		end)
+	end
 end
 
 local ELITES = { "Diablo", "Deandre", "Urban" }
@@ -1739,8 +1821,8 @@ local function StepAutoPullLever(dt)
 	local island = FindMirageIsland()
 	if not island then questStatusLabel = "No mirage"; SetTopBarStatus(questStatusLabel, 4); return end
 	local gear = FindBlueGear(island)
-	if gear then StepGlideToPos(gear.Position, "Blue Gear", dt, true); return end
-	local reached = StepGlideToPos(GetMirageHighestPos(island), "Mirage", dt, true)
+	if gear then StepGlideToPos(gear.Position, "Blue Gear", dt, true, true); return end
+	local reached = StepGlideToPos(GetMirageHighestPos(island), "Mirage", dt, true, true)
 	if not reached then leverState.arrivedAt = 0; leverState.v3Fired = false; return end
 	if not leverState.forceFirstPersonDone then leverState.forceFirstPersonDone = true; leverState.arrivedAt = now end
 	ForceFirstPersonAndAimMoon()
@@ -1828,7 +1910,7 @@ if Fluent then
 		Players.PlayerAdded:Connect(UpdateServerStatusTab)
 		Players.PlayerRemoving:Connect(UpdateServerStatusTab)
 
-		-- Auto Hop Tab (no Hop Now button)
+		-- Auto Hop Tab
 		Tabs.Hop:AddDropdown("HopTarget", {
 			Title = "Hop Target", Values = HopTargets, Multi = false, Default = Config.HopTarget,
 			Callback = function(v)
@@ -1889,7 +1971,10 @@ if Fluent then
 				SaveConfig()
 			end,
 		})
-		UI_Toggles.AutoPirate = SecFarm:AddToggle("AutoPirate", { Title = "Auto Pirate", Default = Config.AutoPirate, Callback = function(v) Config.AutoPirate = (v == true); SaveConfig() end })
+		UI_Toggles.AutoPirate = SecFarm:AddToggle("AutoPirate", {
+			Title = "Auto raid pirage (Hop)", Default = Config.AutoPirate,
+			Callback = function(v) Config.AutoPirate = (v == true); lastRaidHopAt = 0; SaveConfig() end,
+		})
 
 		local SecIsland = Tabs.Farm:AddSection("Island")
 		UI_Toggles.TweenToMirage = SecIsland:AddToggle("TweenToMirage", { Title = "Tween to mirage island", Default = Config.TweenToMirage, Callback = function(v) Config.TweenToMirage = (v == true); SaveConfig() end })
@@ -1910,7 +1995,7 @@ if Fluent then
 		UI_Toggles.AutoBuyHakiColor = SecHaki:AddToggle("AutoBuyHakiColor", { Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor, Callback = function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0; SaveConfig() end })
 		SecHaki:AddButton({ Title = "Fly Barista & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
 
-		-- ESP Tab (auto-updating, no manual refresh button)
+		-- ESP Tab
 		local SecEsp = Tabs.ESP:AddSection("ESP")
 		UI_Toggles.EspPlayers = SecEsp:AddToggle("EspPlayers", { Title = "Player ESP", Default = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); SaveConfig(); RefreshESP() end })
 		UI_Toggles.EspBosses = SecEsp:AddToggle("EspBosses", { Title = "Boss ESP", Default = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); SaveConfig(); RefreshESP() end })
@@ -1955,15 +2040,16 @@ task.spawn(function()
 		local eventOk, eventLabel = false, nil
 		if isEvent then eventOk, eventLabel = CheckEventOrNpcPresent(targetName) end
 
-		SetTopBarWorking(Config.AutoHop == true or hopInFlight == true)
+		SetTopBarWorking(Config.AutoHop == true or hopInFlight == true or Config.AutoPirate == true)
 
 		local hasTargetHere = (isBoss and isBossAlive) or (isEvent and eventOk) or isHaki
 		if hasTargetHere or not Config.AutoHop or seaMismatch then checkMissingSince = nil
 		elseif not checkMissingSince then checkMissingSince = now end
 
-		if not seaMismatch then
-			if hopNoticeText and now < hopNoticeUntil then SetTopBarText(hopNoticeText)
-			elseif now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarText(seaNoticeText)
+		if hopNoticeText and now < hopNoticeUntil then
+			SetTopBarText(hopNoticeText)
+		elseif not seaMismatch then
+			if now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarText(seaNoticeText)
 			elseif Config.AutoHop and isHaki then
 				if not hopInFlight and not hopAttemptedThisServer and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
 					lastHopTry = now; task.spawn(function() HopToServer(targetName, false) end)
@@ -2025,14 +2111,9 @@ RunService.Heartbeat:Connect(function(dt)
 		if Config.TweenToMirage then
 			if StepExitCursedShipIfNeeded(dt) then return end
 			StepTweenToMirage(dt)
-		elseif Config.AutoPirate and CanRunAutoPirate() then
+		elseif Config.AutoPirate then
 			if StepExitCursedShipIfNeeded(dt) then return end
-			local raidCount, raidPart, raidName = GetCastleRaidStatus()
-			if raidCount > 0 and IsModelAlive(raidPart) then
-				StepFollowTarget(raidPart, "Fight " .. tostring(raidName or "Raid castle"), dt)
-			else
-				StepGlideToPos(CONG.SeaToMansion, "Go to SeaCastle", dt, false)
-			end
+			StepAutoRaidPirateHop(dt)
 		elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
 			local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
 			if not isCursedCaptain and StepExitCursedShipIfNeeded(dt) then return end
