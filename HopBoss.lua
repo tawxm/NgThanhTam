@@ -20,7 +20,8 @@ local FOUR_HOURS = 4 * 3600
 local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
 local CASTLE_RADIUS = 1000
 local CAKE_PRINCE_DOUGH_POS = Vector3.new(-2134.81, 70.46, -12400.38)
-local CAKE_QUEEN_SLEIGH_DIST = 260
+local CAKE_QUEEN_SLEIGH_DIST = 420
+local CAKE_QUEEN_TWEEN_DIRECT_DIST = 260
 local CAKE_QUEEN_SPAWN_DELAY = 30
 local CAKE_QUEEN_CUTSCENE_WAIT = 8
 local HYDRA_PORTAL_POS = Vector3.new(5714.06, 19.27, 255.34)
@@ -29,6 +30,17 @@ local YAMA_SHRINE_POS = Vector3.new(7527.0, 338.0, -2865.0)
 local CURSED_SHIP_ENTER_POS = Vector3.new(-6501.80, 85.01, -123.81)
 local CURSED_SHIP_EXIT_POS = Vector3.new(921.78, 125.54, 32843.11)
 local BLUE_GEAR_MESH_ID = "10153114969"
+
+local ISLAND_PORTALS = {
+	{ Name = "Castle", Pos = Vector3.new(-5092.0, 314.5, -3155.0) },
+	{ Name = "Hydra", Pos = Vector3.new(5714.06, 19.27, 255.34) },
+	{ Name = "Turtle", Pos = Vector3.new(-12462.0, 374.0, -7552.0) },
+	{ Name = "Mansion", Pos = Vector3.new(-12550.0, 337.0, -7425.0) },
+	{ Name = "Port", Pos = Vector3.new(-289.0, 43.0, 5580.0) },
+	{ Name = "SeaOfTreats", Pos = Vector3.new(-2095.0, 70.0, -12395.0) },
+	{ Name = "Cafe", Pos = Vector3.new(-382.0, 73.0, 290.0) },
+	{ Name = "Jungle", Pos = Vector3.new(-1249.0, 12.0, 342.0) },
+}
 
 local Config = {
 	AutoHop = false,
@@ -57,6 +69,8 @@ local Config = {
 	RescanInterval = 4.0,
 	SendValidator2Extra = true,
 	Validator2Cooldown = 0.06,
+	UseIslandPortals = true,
+	PortalMinDist = 1800,
 }
 
 local BossList = {
@@ -285,6 +299,7 @@ local hopStatusOverride = nil
 local hopStatusUntil = 0
 local tushitaPortalEntered = false
 local lastPortalPromptAt = 0
+local lastPortalUseAt = 0
 
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
@@ -474,19 +489,75 @@ end
 
 local function TryFirePortalAt(pos)
 	local now = os.clock()
-	if (now - lastPortalPromptAt) < 2.0 then return end
+	if (now - lastPortalPromptAt) < 2.0 then return false end
 	lastPortalPromptAt = now
+	local fired = false
 	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("BasePart") and (d.Position - pos).Magnitude <= 45 then
+		if d:IsA("BasePart") and (d.Position - pos).Magnitude <= 55 then
 			for _, child in ipairs(d:GetDescendants()) do
 				if child:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
 					pcall(fireproximityprompt, child)
+					fired = true
 				elseif child:IsA("ClickDetector") and type(fireclickdetector) == "function" then
 					pcall(fireclickdetector, child)
+					fired = true
 				end
 			end
 		end
 	end
+	return fired
+end
+
+local function FindNearestIslandPortal(fromPos, targetPos)
+	local bestPortal, bestTargetDist = nil, math.huge
+	for _, p in ipairs(ISLAND_PORTALS) do
+		local dTarget = (p.Pos - targetPos).Magnitude
+		local dSelf = (p.Pos - fromPos).Magnitude
+		if dTarget < bestTargetDist and (dTarget + 350) < (fromPos - targetPos).Magnitude and dSelf > 120 then
+			bestTargetDist = dTarget
+			bestPortal = p
+		end
+	end
+	return bestPortal
+end
+
+local function TrySmartPortalTravel(targetPos, label, dt)
+	if not Config.UseIslandPortals or not targetPos then return false end
+	local _, _, hrp = GetCharState()
+	if not hrp then return false end
+	local distToTarget = (hrp.Position - targetPos).Magnitude
+	if distToTarget < Config.PortalMinDist then return false end
+
+	local portal = FindNearestIslandPortal(hrp.Position, targetPos)
+	if not portal then return false end
+
+	local distToPortal = (hrp.Position - portal.Pos).Magnitude
+	if distToPortal > 14 then
+		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
+		questStatusLabel = (label or "Portal") .. " -> " .. portal.Name
+		SetTopBarText(questStatusLabel)
+		SetNoClipCached()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		local delta = portal.Pos - hrp.Position
+		local maxStep = Config.GlideSpeed * realDt
+		local nextPos = distToPortal > maxStep and (hrp.Position + delta.Unit * maxStep) or portal.Pos
+		hrp.CFrame = CFrame.lookAt(nextPos, portal.Pos)
+		return true
+	end
+
+	local now = os.clock()
+	if (now - lastPortalUseAt) >= 4.0 then
+		lastPortalUseAt = now
+		TryFirePortalAt(portal.Pos)
+		local commF = GetCommF()
+		if commF then
+			pcall(function() commF:InvokeServer("requestEntrance", portal.Pos) end)
+		end
+	end
+	questStatusLabel = "Using portal " .. portal.Name
+	SetTopBarText(questStatusLabel)
+	return true
 end
 
 local function IsCutsceneActive()
@@ -517,6 +588,10 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 	if bossName == "Cake Queen" then
 		if not bossAlive or not targetPos then return false end
 		local distToBoss = (hrp.Position - targetPos).Magnitude
+		-- Ở gần thì tween luôn, không gọi Sleigh hay chờ cutscene
+		if distToBoss <= CAKE_QUEEN_TWEEN_DIRECT_DIST then
+			return false
+		end
 		if cakeQueenSleighCalled and (now < cakeQueenCutsceneUntil or IsCutsceneActive()) then
 			local leftCut = math.max(0, math.ceil(cakeQueenCutsceneUntil - now))
 			questStatusLabel = "Cutscene " .. tostring(leftCut) .. "s"
@@ -833,7 +908,7 @@ local toolClassCache = setmetatable({}, { __mode = "k" })
 local fruitRemoteCache = setmetatable({}, { __mode = "k" })
 local FRUIT_KW = { "fruit", "kitsune", "leopard", "dough", "dragon", "buddha", "magma", "light", "ice", "flame", "quake", "venom", "shadow", "control", "spirit", "mammoth", "trex", "portal", "rumble", "sound", "blizzard", "gas", "yeti", "gravity", "phoenix" }
 local GUN_KW = { "gun", "rifle", "pistol", "bow", "musket", "kabucha", "guitar", "slingshot", "flintlock", "cannon", "acidum", "serpent" }
-local SWORD_KW = { "sword", "katana", "blade", "cutlass", "sabre", "saber", "cdk", "ttk", "yama", "tushita", "rengoku", "spikey", "buddy", "midnight", "anchor", "hallow", "pole" }
+local SWORD_KW = { "sword", "katana", "blade", "cutlass", "sabre", "saber", "cdk", "ttk", "yama", "tushita", "rengoku", "spikey", "buddy", "midnight", "anchor", "hallow", "pole", "bisento", "scythe", "trident", "jitte", "shark saw", "fox lamp", "canvander", "wando", "shisui", "saddi" }
 local MELEE_KW = { "combat", "black leg", "electro", "water kung fu", "dragon claw", "superhuman", "death step", "sharkman", "electric claw", "dragon talon", "godhuman", "sanguine" }
 
 local function HasAny(s, list)
@@ -1058,6 +1133,7 @@ local boughtHakiSession = {}
 local function StepGlideToPos(pos, label, dt)
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return false end
+	if TrySmartPortalTravel(pos, label, dt) then return false end
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	questStatusLabel = tostring(label or "Moving")
 	SetTopBarText(questStatusLabel)
@@ -1077,6 +1153,7 @@ end
 local function StepApproachExactPos(pos, label, dt)
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return false end
+	if TrySmartPortalTravel(pos, label, dt) then return false end
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	questStatusLabel = tostring(label or "Moving")
 	SetTopBarText(questStatusLabel)
@@ -1117,6 +1194,8 @@ local function StepFollowTarget(targetPart, label, dt)
 		return
 	end
 
+	if TrySmartPortalTravel(targetPart.Position, activeFightLabel, dt) then return end
+
 	local targetPos = targetPart.Position + Vector3.new(0, Config.HoverHeight, 0)
 	local delta = targetPos - hrp.Position
 	local dist = delta.Magnitude
@@ -1142,6 +1221,7 @@ local function StepAutoBuyHakiColor(dt)
 	if not npcPos then activeBuyLabel = "Haki: Wait Barista"; SetTopBarText(activeBuyLabel); return end
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return end
+	if TrySmartPortalTravel(npcPos, "Buy " .. colorName, dt) then return end
 	local now = os.clock()
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	local targetPos = npcPos + Vector3.new(0, 4, 0)
@@ -1418,7 +1498,7 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
 	if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Hop error") end
 end)
 
--- Attack: giữ nguyên logic cũ + fix quét remote sâu + dự phòng Activate()
+-- Attack: đánh nhanh mọi loại Võ & Kiếm (cùng luồng remote + Activate dự phòng)
 local lastAtk, lastFruit, lastGun, lastVal2 = 0, 0, 0, 0
 local function CollectNearbyEnemies(hrp)
 	local enemies = workspace:FindFirstChild("Enemies")
@@ -1442,7 +1522,7 @@ local function CollectNearbyEnemies(hrp)
 	return models, parts
 end
 
-local function FireMeleeRemoteM1(tool, target, models, parts, now)
+local function FireMeleeOrSwordRemoteM1(tool, target, models, parts, now)
 	if not IsAlive(tool) or (now - lastAtk) < Config.BurstInterval then return end
 	lastAtk = now; ScanRemotesOnce()
 	local fired = false
@@ -1454,7 +1534,7 @@ local function FireMeleeRemoteM1(tool, target, models, parts, now)
 		for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
 		fired = pcall(function() remHit:FireServer(target, extra) end) or fired
 	end
-	if not fired then
+	if not fired or ClassifyTool(tool) == "Sword" then
 		pcall(function() tool:Activate() end)
 	end
 end
@@ -1515,7 +1595,7 @@ local function AttackStep()
 		if melee then EquipSpecificTool(melee) end
 		if fruit then StageFruitEquipped(fruit) end
 		if Config.FastAttack then
-			if melee then FireMeleeRemoteM1(melee, target, models, parts, now) end
+			if melee then FireMeleeOrSwordRemoteM1(melee, target, models, parts, now) end
 			if fruit then FireFruitRemoteM1(fruit, hrp, target, models, parts, now) end
 		end
 		return
@@ -1525,7 +1605,7 @@ local function AttackStep()
 	local kind = ClassifyTool(tool) or Config.WeaponType
 	if kind == "Fruit" then FireFruitRemoteM1(tool, hrp, target, models, parts, now)
 	elseif kind == "Gun" then FireGunRemoteFast(tool, target, parts, now)
-	else FireMeleeRemoteM1(tool, target, models, parts, now) end
+	else FireMeleeOrSwordRemoteM1(tool, target, models, parts, now) end
 end
 
 local function IsRaidActive()
@@ -2035,6 +2115,11 @@ else
 			Placeholder = "https://...",
 			Finished = true,
 			Callback = function(v) Config.ScriptUrl = tostring(v or ""); SaveConfig(); SyncAutoLoadQueue() end,
+		})
+		Tabs.Setting:AddToggle("UseIslandPortals", {
+			Title = "Use Island Portals",
+			Default = Config.UseIslandPortals,
+			Callback = function(v) Config.UseIslandPortals = v; SaveConfig() end,
 		})
 		Tabs.Setting:AddToggle("FastAttack", {
 			Title = "Fast Attack",
