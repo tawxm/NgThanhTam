@@ -16,6 +16,7 @@ end
 print("[tawxm] Step 1: Services OK")
 
 local ConfigFile = "tawxm_config.json"
+local TOGGLE_IMAGE_URL = "https://i.ibb.co/vx2SbTw4/2300.png"
 local FOUR_HOURS = 4 * 3600
 local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
 local CASTLE_RADIUS = 1800
@@ -49,6 +50,7 @@ local ISLAND_PORTALS = {
 local Config = {
 	AutoHop = false,
 	HopTarget = "Dough King",
+	ManualTarget = "Dough King",
 	HopDelay = 4,
 	HopSearchTimeout = 5,
 
@@ -73,11 +75,6 @@ local Config = {
 	GunReloadWait = 0.15,
 	RescanInterval = 2.0,
 	AutoEquipWhenFarming = true,
-	UseRenderStepped = false,
-	AutoMastery = false,
-	MasterySlot = "Z",
-	MasteryCooldown = 1.2,
-	MasteryHealthPercent = 30,
 	DebugGun = false,
 	UseIslandPortals = true,
 	PortalMinDist = 1800,
@@ -104,7 +101,6 @@ local HopTargets = {
 local HakiColorTargets = { ["Pure Red"] = true, ["Snow White"] = true, ["Winter Sky"] = true }
 local EventTargets = { ["FullMoon"] = true, ["NearFullMoon"] = true, ["Mirage"] = true, ["Raid Castle"] = true, ["Near4Hours"] = true }
 
--- Tách riêng Cake Prince và Cake Queen (2 boss khác nhau)
 local ApiTargetAliases = {
 	["NearFullMoon"] = { "FullMoon", "NearFullMoon" },
 	["FullMoon"] = { "FullMoon" },
@@ -251,7 +247,7 @@ local UI_Toggles = {}
 local function NotifyFluent(title, content, duration)
 	if FluentLib and type(FluentLib.Notify) == "function" then
 		pcall(function()
-			FluentLib:Notify({ Title = tostring(title or "tawxm"), Content = tostring(content or ""), Duration = duration or 3 })
+			FluentLib:Notify({ Title = tostring(title or "tawxm"), Content = tostring(content or ""), Duration = math.max(5, duration or 5) })
 		end)
 	end
 end
@@ -264,8 +260,10 @@ local function SetToggleValue(key, val)
 end
 
 local function SetTopBarStatus(txt, dur)
+	local now = os.clock()
+	local hold = math.max(5, tonumber(dur) or 5)
 	hopStatusOverride = tostring(txt or "")
-	hopStatusUntil = os.clock() + (dur or 5)
+	hopStatusUntil = math.max(hopStatusUntil, now + hold)
 	SetTopBarText(hopStatusOverride)
 end
 
@@ -422,7 +420,7 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 	local distToPortal = (hrp.Position - portal.Pos).Magnitude
 	if distToPortal > 14 then
 		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-		questStatusLabel = (label or "Portal") .. " -> " .. portal.Name; SetTopBarText(questStatusLabel)
+		questStatusLabel = (label or "Portal") .. " -> " .. portal.Name; SetTopBarStatus(questStatusLabel, 5)
 		SetNoClipCached()
 		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 		local delta = portal.Pos - hrp.Position
@@ -435,7 +433,7 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 		lastPortalUseAt = now
 		InvokeCommF("requestEntrance", portal.Pos)
 	end
-	questStatusLabel = "Using portal " .. portal.Name; SetTopBarText(questStatusLabel)
+	questStatusLabel = "Using portal " .. portal.Name; SetTopBarStatus(questStatusLabel, 5)
 	return true
 end
 
@@ -444,7 +442,6 @@ local function IsCutsceneActive()
 	return cam and cam.CameraType == Enum.CameraType.Scriptable
 end
 
--- Cake Prince: domain TP; Cake Queen: chỉ gọi sleigh khi ở xa (> CAKE_QUEEN_SLEIGH_DIST), ở gần không gọi
 local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 	local _, _, hrp = GetCharState()
 	if not hrp then return false end
@@ -456,7 +453,7 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 		if distToPortal > 120 and now >= cakeDomainCooldownUntil then
 			cakeDomainEntered = true; cakeDomainCooldownUntil = now + 15
 			TeleportDirectToPos(CAKE_PRINCE_DOUGH_POS, targetPos)
-			questStatusLabel = "TP 1x -> " .. bossName; SetTopBarText(questStatusLabel); return true
+			questStatusLabel = "TP 1x -> " .. bossName; SetTopBarStatus(questStatusLabel, 5); return true
 		end
 		return false
 	end
@@ -472,13 +469,13 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 		end
 		if cakeQueenSleighCalled and (now < cakeQueenCutsceneUntil or IsCutsceneActive()) then
 			questStatusLabel = "Cutscene " .. tostring(math.max(0, math.ceil(cakeQueenCutsceneUntil - now))) .. "s"
-			SetTopBarText(questStatusLabel); return true
+			SetTopBarStatus(questStatusLabel, 5); return true
 		end
 		if not cakeQueenSleighCalled and not IsCutsceneActive() then
 			cakeQueenSleighCalled = true; cakeQueenCutsceneUntil = now + CAKE_QUEEN_CUTSCENE_WAIT
 			local sleigh = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("ChristmasSleigh")
 			if sleigh and sleigh:IsA("RemoteEvent") then pcall(function() sleigh:FireServer("Call") end) end
-			questStatusLabel = "Sleigh called (12s)"; SetTopBarText(questStatusLabel); return true
+			questStatusLabel = "Sleigh called 12s"; SetTopBarStatus(questStatusLabel, 5); return true
 		end
 	end
 	return false
@@ -607,9 +604,9 @@ do
 
 	local frame = Instance.new("Frame")
 	frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0); frame.Position = UDim2.new(0.5, 0, 0, 8)
-	frame.Size = UDim2.fromOffset(240, 26); frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
+	frame.Size = UDim2.fromOffset(260, 28); frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
 	frame.BackgroundTransparency = 0.08; frame.Parent = sg
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 13)
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
 
 	local pillStroke = Instance.new("UIStroke"); pillStroke.Thickness = 2.0; pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	pillStroke.Color = Color3.fromRGB(255, 255, 255); pillStroke.Parent = frame
@@ -641,16 +638,27 @@ do
 	lbl.Text = "tawxm"; lbl.Parent = frame
 	TopHudLabel = lbl
 
-	local toggleBtn = Instance.new("TextButton")
+	local toggleBtn = Instance.new("ImageButton")
 	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5); toggleBtn.Position = UDim2.new(0, 12, 0.5, 0)
-	toggleBtn.Size = UDim2.fromOffset(38, 38); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
-	toggleBtn.AutoButtonColor = false; toggleBtn.Font = Enum.Font.GothamBold; toggleBtn.TextSize = 11
-	toggleBtn.TextColor3 = Color3.fromRGB(186, 230, 253); toggleBtn.Text = "UI"; toggleBtn.Parent = sg
+	toggleBtn.Size = UDim2.fromOffset(42, 42); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
+	toggleBtn.AutoButtonColor = false; toggleBtn.Image = TOGGLE_IMAGE_URL; toggleBtn.ScaleType = Enum.ScaleType.Crop
+	toggleBtn.Parent = sg
 	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
 
 	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 2.2; btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	btnStroke.Color = Color3.fromRGB(255, 255, 255); btnStroke.Parent = toggleBtn
 	local borderGrad = Instance.new("UIGradient"); borderGrad.Color = idleGrad; borderGrad.Parent = btnStroke
+
+	local fallbackLbl = Instance.new("TextLabel")
+	fallbackLbl.Size = UDim2.fromScale(1, 1); fallbackLbl.BackgroundTransparency = 1
+	fallbackLbl.Font = Enum.Font.GothamBold; fallbackLbl.TextSize = 11; fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
+	fallbackLbl.Text = "UI"; fallbackLbl.Visible = false; fallbackLbl.Parent = toggleBtn
+
+	task.delay(2, function()
+		if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
+			fallbackLbl.Visible = true
+		end
+	end)
 
 	local isWorkingState = false
 	task.spawn(function()
@@ -697,11 +705,8 @@ local AttackConfig = {
 	Range = Config.Range,
 	MaxHits = Config.MaxHits,
 	RescanRemotesEvery = Config.RescanInterval,
-	UseRenderStepped = Config.UseRenderStepped,
-	AutoMastery = Config.AutoMastery,
-	MasterySlot = Config.MasterySlot,
-	MasteryCooldown = Config.MasteryCooldown,
-	MasteryHealthPercent = Config.MasteryHealthPercent,
+	UseRenderStepped = false,
+	AutoMastery = false,
 	DebugGun = Config.DebugGun,
 }
 
@@ -709,8 +714,8 @@ local AttackEngine = {}
 do
 	local registerAttackRemotes, registerHitRemotes, gunRemotes = {}, {}, {}
 	local lastScanAt, lastAttackAt, lastFruitAt, lastGunAt = 0, 0, 0, 0
-	local gunReloadUntil, lastSkillAt = 0, 0
-	local connHeartbeat, connRender = nil, nil
+	local gunReloadUntil = 0
+	local connHeartbeat = nil
 	local hitSeq = 0
 
 	local function GetRootPart(model)
@@ -873,14 +878,6 @@ do
 		local target = parts[1]
 		local dir = (target.Position - hrp.Position).Magnitude > 0.001 and (target.Position - hrp.Position).Unit or hrp.CFrame.LookVector
 
-		if AttackConfig.AutoMastery and (now - lastSkillAt) >= (AttackConfig.MasteryCooldown or 1.2) then
-			if hum.MaxHealth > 0 and (hum.Health / hum.MaxHealth) * 100 >= (AttackConfig.MasteryHealthPercent or 30) then
-				lastSkillAt = now
-				local skillEv = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("SkillEvent")
-				if skillEv and skillEv:IsA("RemoteEvent") then pcall(function() skillEv:FireServer(AttackConfig.MasterySlot or "Z", target.Position) end) end
-			end
-		end
-
 		AttackEngine.ScanRemotes(false)
 		if kind == "Fruit" then
 			if (now - lastFruitAt) < math.max(0.05, AttackConfig.FruitInterval or 0.06) then return end
@@ -910,18 +907,15 @@ do
 	function AttackEngine.Start()
 		AttackEngine.Stop()
 		AttackEngine.ScanRemotes(true)
-		if AttackConfig.UseRenderStepped then connRender = RunService.RenderStepped:Connect(OnTick)
-		else connHeartbeat = RunService.Heartbeat:Connect(OnTick) end
+		connHeartbeat = RunService.Heartbeat:Connect(OnTick)
 	end
 
 	function AttackEngine.Stop()
 		if connHeartbeat then connHeartbeat:Disconnect(); connHeartbeat = nil end
-		if connRender then connRender:Disconnect(); connRender = nil end
 	end
 end
 
 local function SyncAttackEngineConfig()
-	local wasRender = AttackConfig.UseRenderStepped
 	AttackConfig.Enabled = Config.FastAttack == true
 	AttackConfig.WeaponType = Config.WeaponType
 	AttackConfig.AutoEquipWhenFarming = Config.AutoEquipWhenFarming == true
@@ -932,13 +926,9 @@ local function SyncAttackEngineConfig()
 	AttackConfig.Range = Config.Range
 	AttackConfig.MaxHits = Config.MaxHits
 	AttackConfig.RescanRemotesEvery = Config.RescanInterval
-	AttackConfig.UseRenderStepped = Config.UseRenderStepped == true
-	AttackConfig.AutoMastery = Config.AutoMastery == true
-	AttackConfig.MasterySlot = Config.MasterySlot
-	AttackConfig.MasteryCooldown = Config.MasteryCooldown
-	AttackConfig.MasteryHealthPercent = Config.MasteryHealthPercent
+	AttackConfig.UseRenderStepped = false
+	AttackConfig.AutoMastery = false
 	AttackConfig.DebugGun = Config.DebugGun == true
-	if wasRender ~= AttackConfig.UseRenderStepped then AttackEngine.Start() end
 end
 SyncAttackEngineConfig()
 AttackEngine.Start()
@@ -1046,7 +1036,7 @@ local function StepGlideToPos(pos, label, dt)
 	if not char or not hum or not hrp then return false end
 	if TrySmartPortalTravel(pos, label, dt) then return false end
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-	questStatusLabel = tostring(label or "Moving"); SetTopBarText(questStatusLabel)
+	questStatusLabel = tostring(label or "Moving"); SetTopBarStatus(questStatusLabel, 5)
 	local targetPos = pos + Vector3.new(0, 3, 0)
 	local delta = targetPos - hrp.Position
 	local dist = delta.Magnitude
@@ -1069,7 +1059,7 @@ local function StepFollowTarget(targetPart, label, dt)
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return end
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-	activeFightLabel = tostring(label or "Boss"); SetTopBarText(activeFightLabel)
+	activeFightLabel = tostring(label or "Boss"); SetTopBarStatus(activeFightLabel, 5)
 	local cleanBoss = activeFightLabel:gsub("^Fight Boss ", "")
 	local lowerBoss = string.lower(cleanBoss)
 	if lowerBoss:find("cake prince", 1, true) or lowerBoss:find("dough king", 1, true) then
@@ -1094,9 +1084,9 @@ local function StepAutoBuyHakiColor(dt)
 	if not Config.AutoBuyHakiColor then return end
 	local colorName = Config.HopTarget
 	if not IsHakiColorTarget(colorName) then return end
-	if boughtHakiSession[colorName] then activeBuyLabel = "Bought " .. colorName; SetTopBarText(activeBuyLabel); return end
+	if boughtHakiSession[colorName] then activeBuyLabel = "Bought " .. colorName; SetTopBarStatus(activeBuyLabel, 5); return end
 	local _, npcPos = FindBaristaNpc()
-	if not npcPos then activeBuyLabel = "Haki: Wait Barista"; SetTopBarText(activeBuyLabel); return end
+	if not npcPos then activeBuyLabel = "Haki: Wait Barista"; SetTopBarStatus(activeBuyLabel, 5); return end
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return end
 	if TrySmartPortalTravel(npcPos, "Buy " .. colorName, dt) then return end
@@ -1104,7 +1094,7 @@ local function StepAutoBuyHakiColor(dt)
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	local targetPos = npcPos + Vector3.new(0, 4, 0)
 	local delta = targetPos - hrp.Position
-	activeBuyLabel = "Buy " .. colorName; SetTopBarText(activeBuyLabel)
+	activeBuyLabel = "Buy " .. colorName; SetTopBarStatus(activeBuyLabel, 5)
 	if delta.Magnitude > 7 then
 		local maxStep = Config.GlideSpeed * realDt
 		local nextPos = delta.Magnitude > maxStep and (hrp.Position + delta.Unit * maxStep) or targetPos
@@ -1115,11 +1105,11 @@ local function StepAutoBuyHakiColor(dt)
 	if (now - lastDealerCheck) < 2.5 then return end
 	lastDealerCheck = now
 	local matched, info = DealerMatchesTarget(colorName)
-	if not matched then activeBuyLabel = (info and info ~= "") and ("Dealer: " .. tostring(info)) or ("Haki: No " .. colorName); SetTopBarText(activeBuyLabel); return end
+	if not matched then activeBuyLabel = (info and info ~= "") and ("Dealer: " .. tostring(info)) or ("Haki: No " .. colorName); SetTopBarStatus(activeBuyLabel, 5); return end
 	if (now - lastBuyInvoke) < 2 then return end
 	lastBuyInvoke = now
 	InvokeCommF("ColorsDealer", "2")
-	boughtHakiSession[colorName] = true; activeBuyLabel = "Bought " .. colorName; SetTopBarText(activeBuyLabel)
+	boughtHakiSession[colorName] = true; activeBuyLabel = "Bought " .. colorName; SetTopBarStatus(activeBuyLabel, 5)
 end
 
 local function TravelToSea(requiredSea)
@@ -1129,7 +1119,7 @@ local function TravelToSea(requiredSea)
 	if (now - lastSeaTravelAt) < 12 then return true end
 	lastSeaTravelAt = now; seaTravelAttempted = true
 	local msg = "Teleport to " .. requiredSea
-	seaNoticeText = msg; seaNoticeUntil = now + 10; SetTopBarText(msg)
+	seaNoticeText = msg; seaNoticeUntil = now + 10; SetTopBarStatus(msg, 5)
 	SyncAutoLoadQueue()
 	task.spawn(function() InvokeCommF(table.unpack(args)) end)
 	return true
@@ -1179,6 +1169,29 @@ local function EntryMatchesTarget(entryName, targetName, apiName)
 	return false
 end
 
+local function FetchServersForTarget(targetName, forceFresh)
+	local entries, seen = {}, {}
+	for _, apiName in ipairs(ApiTargetAliases[targetName] or { targetName }) do
+		local url = "https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode(apiName)
+		if forceFresh then url = url .. "&_t=" .. tostring(math.floor(os.clock())) .. "_" .. tostring(math.random(100, 999)) end
+		local okGet, raw = pcall(function() return game:HttpGet(url) end)
+		if okGet and type(raw) == "string" and raw ~= "" then
+			local okDec, result = pcall(function() return HttpService:JSONDecode(raw) end)
+			local list = (okDec and type(result) == "table") and (type(result.data) == "table" and result.data or result) or nil
+			if type(list) == "table" then
+				for _, rawEntry in ipairs(list) do
+					local s = NormalizeServerEntry(rawEntry)
+					if s and not seen[s.jobId] and ((not s.placeId) or s.placeId == 0 or s.placeId == game.PlaceId) and ((not s.players) or s.players < s.maxPlayers) and EntryMatchesTarget(s.name, targetName, apiName) then
+						seen[s.jobId] = true
+						table.insert(entries, s)
+					end
+				end
+			end
+		end
+	end
+	return entries
+end
+
 local function FetchRobloxFallbackServer()
 	local cursor = ""
 	for _ = 1, 2 do
@@ -1198,24 +1211,9 @@ local function FetchRobloxFallbackServer()
 end
 
 local function FetchServer(targetName, forceFresh)
+	local entries = FetchServersForTarget(targetName, forceFresh)
 	local candidates = {}
-	for _, apiName in ipairs(ApiTargetAliases[targetName] or { targetName }) do
-		local url = "https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode(apiName)
-		if forceFresh then url = url .. "&_t=" .. tostring(math.floor(os.clock())) .. "_" .. tostring(math.random(100, 999)) end
-		local okGet, raw = pcall(function() return game:HttpGet(url) end)
-		if okGet and type(raw) == "string" and raw ~= "" then
-			local okDec, result = pcall(function() return HttpService:JSONDecode(raw) end)
-			local list = (okDec and type(result) == "table") and (type(result.data) == "table" and result.data or result) or nil
-			if type(list) == "table" then
-				for _, rawEntry in ipairs(list) do
-					local s = NormalizeServerEntry(rawEntry)
-					if s and ((not s.placeId) or s.placeId == 0 or s.placeId == game.PlaceId) and ((not s.players) or s.players < s.maxPlayers) and EntryMatchesTarget(s.name, targetName, apiName) then
-						table.insert(candidates, s.jobId)
-					end
-				end
-			end
-		end
-	end
+	for _, s in ipairs(entries) do table.insert(candidates, s.jobId) end
 	for _, jobId in ipairs(candidates) do if not tried[jobId] then return jobId end end
 	if #candidates > 0 then
 		for _, jobId in ipairs(candidates) do tried[jobId] = nil end
@@ -1228,7 +1226,24 @@ local function SkipFailedJobAndHop(reason)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer = false, false, false
 	hopGeneration = hopGeneration + 1
-	SetTopBarStatus(reason or "Hop failed, wait...", 4)
+	SetTopBarStatus(reason or "Hop failed, wait...", 5)
+end
+
+local function TeleportToJobId(jobId, labelText)
+	if type(jobId) ~= "string" or jobId == "" then return false end
+	SyncAutoLoadQueue()
+	hopAttemptedThisServer, hopInFlight, busy = true, true, true
+	hopGeneration = hopGeneration + 1
+	local myGen = hopGeneration
+	lastJobId = jobId; tried[jobId] = true
+	SetTopBarStatus(labelText or ("Hop to " .. tostring(jobId)), 6)
+	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
+	if browser and browser:IsA("RemoteFunction") then pcall(function() browser:InvokeServer("teleport", jobId) end)
+	else pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end) end
+	task.delay(12, function()
+		if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop timeout") end
+	end)
+	return true
 end
 
 local function HopToServer(targetName, immediate)
@@ -1238,11 +1253,11 @@ local function HopToServer(targetName, immediate)
 	if CheckBossSeaMismatch(targetName, immediate) then return false end
 	if IsEventTarget(targetName) then
 		local okEvt, evtLabel = CheckEventOrNpcPresent(targetName)
-		if okEvt then SetTopBarText(evtLabel or targetName); return false end
+		if okEvt then SetTopBarStatus(evtLabel or targetName, 5); return false end
 	end
 	if IsBossTarget(targetName) then
 		local _, isAlive = FindLiveBoss(targetName)
-		if isAlive then SetTopBarText("Boss alive -> Fight " .. targetName); return false end
+		if isAlive then SetTopBarStatus("Boss alive -> Fight " .. targetName, 5); return false end
 	end
 
 	SyncAutoLoadQueue()
@@ -1262,20 +1277,13 @@ local function HopToServer(targetName, immediate)
 	end
 	if myGen ~= hopGeneration then hopInFlight, busy = false, false; return false end
 	if not jobId then
-		SetTopBarStatus("No server (" .. targetName .. ")", 6)
+		SetTopBarStatus("No server " .. targetName, 6)
 		noServerRetryAt = os.clock() + 8; forceFreshNextHop = true; table.clear(tried)
 		hopAttemptedThisServer, hopInFlight, busy = false, false, false; return false
 	end
 
-	lastJobId = jobId; tried[jobId] = true
-	SetTopBarStatus("Hop to " .. tostring(jobId), 12)
-	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-	if browser and browser:IsA("RemoteFunction") then pcall(function() browser:InvokeServer("teleport", jobId) end)
-	else pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end) end
-	task.delay(12, function()
-		if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop timeout") end
-	end)
-	return true
+	hopInFlight, busy = false, false
+	return TeleportToJobId(jobId, "Hop to " .. tostring(jobId))
 end
 
 TeleportService.TeleportInitFailed:Connect(function(who) if who == LocalPlayer and hopInFlight then SkipFailedJobAndHop("Hop failed") end end)
@@ -1318,7 +1326,6 @@ local function CanRunAutoPirate()
 	return hrp and (hrp.Position - CASTLE_POS).Magnitude < 3200
 end
 
--- Auto Yama (Sea 3): săn đủ 30 Elite rồi lấy kiếm
 local ELITES = { "Diablo", "Deandre", "Urban" }
 local yamaTaskRunning = false
 
@@ -1340,7 +1347,7 @@ local function FindEliteModel()
 end
 
 local function HopEliteBrowser()
-	questStatusLabel = "Không có Elite, đổi server"; SetTopBarText(questStatusLabel)
+	questStatusLabel = "No Elite, hopping server"; SetTopBarStatus(questStatusLabel, 5)
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
 	if not browser then return end
 	for page = math.random(1, 10), 40 do
@@ -1363,7 +1370,7 @@ local function RunAutoYamaLoop()
 	yamaTaskRunning = true
 	while Config.AutoYamaHop do
 		if HasItemFromRemote("Yama", false) then
-			questStatusLabel = "Đã có Yama"; SetTopBarText(questStatusLabel)
+			questStatusLabel = "Yama owned"; SetTopBarStatus(questStatusLabel, 5)
 			SetToggleValue("AutoYamaHop", false)
 			break
 		end
@@ -1371,8 +1378,8 @@ local function RunAutoYamaLoop()
 		if progress >= 30 then
 			while Config.AutoYamaHop and not HasItemFromRemote("Yama", false) do
 				local dt = RunService.Heartbeat:Wait()
-				questStatusLabel = "Đi lấy Yama"; SetTopBarText(questStatusLabel)
-				if StepGlideToPos(YAMA_KATANA_POS, "Đi lấy Yama", dt) then
+				questStatusLabel = "Claiming Yama"; SetTopBarStatus(questStatusLabel, 5)
+				if StepGlideToPos(YAMA_KATANA_POS, "Claiming Yama", dt) then
 					local map = workspace:FindFirstChild("Map")
 					local katana = map and map:FindFirstChild("SealedKatana", true)
 					local click = katana and katana:FindFirstChildWhichIsA("ClickDetector", true)
@@ -1386,13 +1393,13 @@ local function RunAutoYamaLoop()
 				InvokeCommF("EliteHunter")
 				while Config.AutoYamaHop and model.Parent and hum.Health > 0 and root.Parent do
 					local dt = RunService.Heartbeat:Wait()
-					questStatusLabel = "Đánh " .. model.Name .. " (" .. math.floor(hum.Health) .. ")"; SetTopBarText(questStatusLabel)
+					questStatusLabel = "Fight " .. model.Name .. " " .. math.floor(hum.Health); SetTopBarStatus(questStatusLabel, 5)
 					StepGlideToPos(root.Position + Vector3.new(0, 8, 0), questStatusLabel, dt)
 					EnableArmamentHaki()
 					AttackEngine.AttackModel(model, root, Config.Range)
 				end
 			else
-				questStatusLabel = "Elite " .. progress .. "/30, đang chờ..."; SetTopBarText(questStatusLabel)
+				questStatusLabel = "Elite " .. progress .. "/30 waiting"; SetTopBarStatus(questStatusLabel, 5)
 				task.wait(8)
 				if Config.AutoYamaHop and not FindEliteModel() then HopEliteBrowser() end
 			end
@@ -1402,7 +1409,6 @@ local function RunAutoYamaLoop()
 	yamaTaskRunning = false
 end
 
--- Auto Tushita (Sea 3): mở cửa, thắp 5 đuốc, hạ Longma
 local tushitaTaskRunning = false
 
 local function HoldHolyTorch()
@@ -1424,13 +1430,13 @@ local function HopToIndraTushita()
 			if not Config.AutoTushitaHop then return end
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true
-				questStatusLabel = "Đổi server tìm rip_indra"; SetTopBarText(questStatusLabel)
+				questStatusLabel = "Hopping for rip_indra"; SetTopBarStatus(questStatusLabel, 5)
 				pcall(function() browser:InvokeServer("teleport", s.jobid) end)
 				task.wait(8)
 			end
 		end
 	end
-	questStatusLabel = "Chưa có server rip_indra, chờ 30s"; SetTopBarText(questStatusLabel)
+	questStatusLabel = "No rip_indra server, wait 30s"; SetTopBarStatus(questStatusLabel, 5)
 	task.wait(30)
 end
 
@@ -1439,13 +1445,13 @@ local function RunAutoTushitaLoop()
 	tushitaTaskRunning = true
 	while Config.AutoTushitaHop do
 		if HasItemFromRemote("Tushita", false) then
-			questStatusLabel = "Đã có Tushita"; SetTopBarText(questStatusLabel)
+			questStatusLabel = "Tushita owned"; SetTopBarStatus(questStatusLabel, 5)
 			SetToggleValue("AutoTushitaHop", false)
 			break
 		end
 		local progress = InvokeCommF("TushitaProgress")
 		if type(progress) ~= "table" then
-			questStatusLabel = "Không đọc được tiến độ"; SetTopBarText(questStatusLabel)
+			questStatusLabel = "Cannot read Tushita progress"; SetTopBarStatus(questStatusLabel, 5)
 			break
 		end
 		local done = 0
@@ -1454,18 +1460,18 @@ local function RunAutoTushitaLoop()
 		end
 		if done == 5 then
 			if progress.KilledLongma then
-				questStatusLabel = "Đã hạ Longma, kiểm tra kiếm"; SetTopBarText(questStatusLabel)
+				questStatusLabel = "Longma defeated, check sword"; SetTopBarStatus(questStatusLabel, 5)
 				task.wait(5)
 			else
 				local hrpBoss, alive, model = FindLiveBoss("Longma")
 				if not alive or not model or not hrpBoss then
-					questStatusLabel = "Chờ Longma spawn"; SetTopBarText(questStatusLabel)
+					questStatusLabel = "Waiting for Longma"; SetTopBarStatus(questStatusLabel, 5)
 					task.wait(5)
 				else
 					local hum = model:FindFirstChildOfClass("Humanoid")
 					while Config.AutoTushitaHop and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
 						local dt = RunService.Heartbeat:Wait()
-						questStatusLabel = "Đánh Longma (" .. math.floor(hum.Health) .. ")"; SetTopBarText(questStatusLabel)
+						questStatusLabel = "Fight Longma " .. math.floor(hum.Health); SetTopBarStatus(questStatusLabel, 5)
 						StepGlideToPos(hrpBoss.Position + Vector3.new(0, 8, 0), questStatusLabel, dt)
 						EnableArmamentHaki()
 						AttackEngine.AttackModel(model, hrpBoss, Config.Range)
@@ -1479,12 +1485,12 @@ local function RunAutoTushitaLoop()
 				if type(p2) ~= "table" then break end
 				if not (p2.Torches and p2.Torches[i]) then
 					HoldHolyTorch()
-					while Config.AutoTushitaHop and not StepGlideToPos(TUSHITA_TORCHES[i], "Đuốc " .. i .. "/5", RunService.Heartbeat:Wait()) do end
+					while Config.AutoTushitaHop and not StepGlideToPos(TUSHITA_TORCHES[i], "Torch " .. i .. "/5", RunService.Heartbeat:Wait()) do end
 					local map = workspace:FindFirstChild("Map")
 					local folder = map and map:FindFirstChild("QuestTorches", true)
 					local torch = folder and folder:FindFirstChild("Torch" .. i)
 					if torch then
-						while Config.AutoTushitaHop and not StepGlideToPos(torch:GetPivot().Position, "Thắp đuốc " .. i, RunService.Heartbeat:Wait()) do end
+						while Config.AutoTushitaHop and not StepGlideToPos(torch:GetPivot().Position, "Light Torch " .. i, RunService.Heartbeat:Wait()) do end
 					end
 					HoldHolyTorch()
 					InvokeCommF("TushitaProgress", "Torch", i)
@@ -1492,7 +1498,7 @@ local function RunAutoTushitaLoop()
 				end
 			end
 		elseif select(2, FindLiveBoss("rip_indra True Form")) then
-			while Config.AutoTushitaHop and not StepGlideToPos(TUSHITA_DOOR_POS, "Vào phòng lấy Holy Torch", RunService.Heartbeat:Wait()) do end
+			while Config.AutoTushitaHop and not StepGlideToPos(TUSHITA_DOOR_POS, "Enter Holy Torch room", RunService.Heartbeat:Wait()) do end
 			task.wait(3)
 		else
 			HopToIndraTushita()
@@ -1504,19 +1510,19 @@ end
 
 local function StepAutoPullLever(dt)
 	if not Config.AutoPullLever then return end
-	if not HasItemFromRemote("Mirror Fractal", false) then questStatusLabel = "You dont have Mirror Fractal"; SetTopBarText(questStatusLabel); SetToggleValue("AutoPullLever", false); return end
-	if CheckTempleDoorPulled(false) then questStatusLabel = "you already pull lever"; SetTopBarText(questStatusLabel); SetToggleValue("AutoPullLever", false); return end
+	if not HasItemFromRemote("Mirror Fractal", false) then questStatusLabel = "Missing Mirror Fractal"; SetTopBarStatus(questStatusLabel, 5); SetToggleValue("AutoPullLever", false); return end
+	if CheckTempleDoorPulled(false) then questStatusLabel = "Lever already pulled"; SetTopBarStatus(questStatusLabel, 5); SetToggleValue("AutoPullLever", false); return end
 	local now = os.clock()
 	if (now - leverState.lastMirageCheck) >= 5 then leverState.lastMirageCheck = now; leverState.hasMirage = FindMirageIsland() ~= nil end
 	local island = FindMirageIsland()
-	if not island then questStatusLabel = "No mirage (5s check)"; SetTopBarText(questStatusLabel); return end
+	if not island then questStatusLabel = "No mirage 5s check"; SetTopBarStatus(questStatusLabel, 5); return end
 	local gear = FindBlueGear(island)
 	if gear then StepGlideToPos(gear.Position, "Tween to blue gear", dt); return end
 	local reached = StepGlideToPos(GetMirageHighestPos(island), "Tween to mirage", dt)
 	if not reached then leverState.arrivedAt = 0; leverState.v3Fired = false; return end
 	if not leverState.forceFirstPersonDone then leverState.forceFirstPersonDone = true; leverState.arrivedAt = now end
 	ForceFirstPersonAndAimMoon()
-	questStatusLabel = "Look Moon + Enblade V3"; SetTopBarText(questStatusLabel)
+	questStatusLabel = "Look Moon + Ability V3"; SetTopBarStatus(questStatusLabel, 5)
 	if not leverState.v3Fired and (now - leverState.arrivedAt) >= 3 then
 		leverState.v3Fired = true
 		local commE = GetCommE()
@@ -1556,8 +1562,8 @@ else
 	FluentLib = Fluent
 	local okWin, win = pcall(function()
 		return Fluent:CreateWindow({
-			Title = "tawxm", SubTitle = "Fluent", TabWidth = 115,
-			Size = UDim2.fromOffset(470, 320), Acrylic = false, Theme = "Dark",
+			Title = "tawxm", SubTitle = "by NgThanhTam", TabWidth = 120,
+			Size = UDim2.fromOffset(475, 325), Acrylic = false, Theme = "Dark",
 			MinimizeKey = Enum.KeyCode.LeftControl,
 		})
 	end)
@@ -1565,7 +1571,8 @@ else
 		FluentWindow = win
 		local Tabs = {
 			Status = win:AddTab({ Title = "Server Status", Icon = "activity" }),
-			Hop = win:AddTab({ Title = "Auto Hop", Icon = "globe" }),
+			Hop = win:AddTab({ Title = "Auto Hop", Icon = "compass" }),
+			ManualHop = win:AddTab({ Title = "Manual Hop", Icon = "search" }),
 			Farm = win:AddTab({ Title = "Farm", Icon = "swords" }),
 			Setting = win:AddTab({ Title = "Setting", Icon = "settings" }),
 		}
@@ -1598,6 +1605,7 @@ else
 		Players.PlayerAdded:Connect(UpdateServerStatusTab)
 		Players.PlayerRemoving:Connect(UpdateServerStatusTab)
 
+		-- Auto Hop Tab
 		Tabs.Hop:AddDropdown("HopTarget", {
 			Title = "Hop Target", Values = HopTargets, Multi = false, Default = Config.HopTarget,
 			Callback = function(v)
@@ -1620,11 +1628,101 @@ else
 		Tabs.Hop:AddButton({
 			Title = "Hop Now",
 			Callback = function()
-				NotifyFluent("Auto Hop", "Finding server for " .. tostring(Config.HopTarget) .. "...", 3)
+				NotifyFluent("Auto Hop", "Finding server for " .. tostring(Config.HopTarget) .. "...", 5)
 				task.spawn(function() HopToServer(Config.HopTarget, true) end)
 			end,
 		})
 
+		-- Manual Hop Tab
+		local manualServerMap = {}
+		local selectedManualLabel = nil
+		local ServerDropdown = nil
+
+		local function BuildServerLabel(entry, idx)
+			local pTxt = entry.players and (tostring(entry.players) .. "/" .. tostring(entry.maxPlayers or 12)) or "?/12"
+			local shortId = string.sub(entry.jobId, 1, 8)
+			return string.format("#%d | %s | %s", idx, pTxt, shortId)
+		end
+
+		local function RefreshManualServers(targetName)
+			local tName = tostring(targetName or Config.ManualTarget or "Dough King")
+			SetTopBarStatus("Fetching " .. tName .. " servers...", 5)
+			local entries = FetchServersForTarget(tName, true)
+			table.clear(manualServerMap)
+			local labels = {}
+			for i, entry in ipairs(entries) do
+				local label = BuildServerLabel(entry, i)
+				manualServerMap[label] = entry
+				table.insert(labels, label)
+			end
+			if #labels == 0 then
+				labels = { "No servers found" }
+				selectedManualLabel = nil
+			else
+				selectedManualLabel = labels[1]
+			end
+			if ServerDropdown then
+				if ServerDropdown.SetValues then pcall(function() ServerDropdown:SetValues(labels) end) end
+				if ServerDropdown.SetValue and selectedManualLabel then pcall(function() ServerDropdown:SetValue(selectedManualLabel) end) end
+			end
+			NotifyFluent("Manual Hop", "Found " .. tostring(#entries) .. " servers for " .. tName, 5)
+		end
+
+		Tabs.ManualHop:AddDropdown("ManualTarget", {
+			Title = "Target", Values = HopTargets, Multi = false, Default = Config.ManualTarget,
+			Callback = function(v)
+				Config.ManualTarget = v
+				SaveConfig()
+			end,
+		})
+		Tabs.ManualHop:AddButton({
+			Title = "Refresh",
+			Callback = function()
+				task.spawn(function() RefreshManualServers(Config.ManualTarget) end)
+			end,
+		})
+		ServerDropdown = Tabs.ManualHop:AddDropdown("ManualServer", {
+			Title = "Server", Values = { "Press Refresh Server" }, Multi = false, Default = "Press Refresh Server",
+			Callback = function(v)
+				selectedManualLabel = v
+			end,
+		})
+		Tabs.ManualHop:AddButton({
+			Title = "Refresh Server",
+			Callback = function()
+				task.spawn(function() RefreshManualServers(Config.ManualTarget) end)
+			end,
+		})
+		Tabs.ManualHop:AddButton({
+			Title = "Hop to Server",
+			Callback = function()
+				task.spawn(function()
+					local entry = selectedManualLabel and manualServerMap[selectedManualLabel] or nil
+					if not entry or not entry.jobId then
+						NotifyFluent("Manual Hop", "Select a valid server first", 5)
+						return
+					end
+					SetTopBarStatus("Checking API server...", 5)
+					local latest = FetchServersForTarget(Config.ManualTarget, true)
+					local aliveInApi = false
+					for _, s in ipairs(latest) do
+						if s.jobId == entry.jobId then
+							aliveInApi = true
+							entry = s
+							break
+						end
+					end
+					if not aliveInApi then
+						NotifyFluent("Manual Hop", "Server no longer in API, refreshing...", 5)
+						RefreshManualServers(Config.ManualTarget)
+						return
+					end
+					TeleportToJobId(entry.jobId, "Manual hop " .. string.sub(entry.jobId, 1, 8))
+				end)
+			end,
+		})
+
+		-- Farm Tab
 		UI_Toggles.AutoFarmTarget = Tabs.Farm:AddToggle("AutoFarmTarget", {
 			Title = "Auto Farm Target", Default = Config.AutoFarmTarget,
 			Callback = function(v)
@@ -1641,19 +1739,19 @@ else
 			Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor,
 			Callback = function(v)
 				Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0
-				activeBuyLabel = Config.AutoBuyHakiColor and ("Haki: Check " .. tostring(Config.HopTarget)) or nil
-				SetTopBarText(activeBuyLabel or "tawxm"); SaveConfig()
+				activeBuyLabel = Config.AutoBuyHakiColor and ("Haki Check " .. tostring(Config.HopTarget)) or nil
+				SetTopBarStatus(activeBuyLabel or "tawxm", 5); SaveConfig()
 			end,
 		})
 		UI_Toggles.AutoYamaHop = Tabs.Farm:AddToggle("AutoYamaHop", {
-			Title = "Auto Yama (Sea 3)", Default = Config.AutoYamaHop,
+			Title = "Auto Yama Sea 3", Default = Config.AutoYamaHop,
 			Callback = function(v)
 				Config.AutoYamaHop = (v == true); SaveConfig()
 				if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end
 			end,
 		})
 		UI_Toggles.AutoTushitaHop = Tabs.Farm:AddToggle("AutoTushitaHop", {
-			Title = "Auto Tushita (Sea 3)", Default = Config.AutoTushitaHop,
+			Title = "Auto Tushita Sea 3", Default = Config.AutoTushitaHop,
 			Callback = function(v)
 				Config.AutoTushitaHop = (v == true); SaveConfig()
 				if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end
@@ -1668,6 +1766,7 @@ else
 			end,
 		})
 
+		-- Setting Tab
 		UI_Toggles.AutoLoadScript = Tabs.Setting:AddToggle("AutoLoadScript", {
 			Title = "Auto Load Script", Default = Config.AutoLoadScript,
 			Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end,
@@ -1681,23 +1780,15 @@ else
 			Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end,
 		})
 		UI_Toggles.FastAttack = Tabs.Setting:AddToggle("FastAttack", {
-			Title = "Fast Attack (AttackEngine)", Default = Config.FastAttack,
+			Title = "Fast Attack", Default = Config.FastAttack,
 			Callback = function(v) Config.FastAttack = (v == true); SaveConfig(); SyncAttackEngineConfig() end,
 		})
 		UI_Toggles.AutoEquipWhenFarming = Tabs.Setting:AddToggle("AutoEquipWhenFarming", {
 			Title = "Auto Equip When Farming", Default = Config.AutoEquipWhenFarming,
 			Callback = function(v) Config.AutoEquipWhenFarming = (v == true); SaveConfig(); SyncAttackEngineConfig() end,
 		})
-		UI_Toggles.AutoMastery = Tabs.Setting:AddToggle("AutoMastery", {
-			Title = "Auto Mastery Skill", Default = Config.AutoMastery,
-			Callback = function(v) Config.AutoMastery = (v == true); SaveConfig(); SyncAttackEngineConfig() end,
-		})
-		UI_Toggles.UseRenderStepped = Tabs.Setting:AddToggle("UseRenderStepped", {
-			Title = "Use RenderStepped", Default = Config.UseRenderStepped,
-			Callback = function(v) Config.UseRenderStepped = (v == true); SaveConfig(); SyncAttackEngineConfig() end,
-		})
 		UI_Toggles.DoubleDamage = Tabs.Setting:AddToggle("DoubleDamage", {
-			Title = "Double Damage (Melee+Fruit)", Default = Config.DoubleDamage,
+			Title = "Double Damage Melee+Fruit", Default = Config.DoubleDamage,
 			Callback = function(v) Config.DoubleDamage = (v == true); SaveConfig() end,
 		})
 		Tabs.Setting:AddDropdown("WeaponType", {
@@ -1716,7 +1807,7 @@ else
 			Title = "Scan Attack Remotes",
 			Callback = function()
 				AttackEngine.ScanRemotes(true)
-				NotifyFluent("AttackEngine", "Rescanned Net/Remotes", 2)
+				NotifyFluent("AttackEngine", "Rescanned Net/Remotes", 5)
 			end,
 		})
 
@@ -1753,10 +1844,10 @@ task.spawn(function()
 		elseif not checkMissingSince then checkMissingSince = now end
 
 		if not seaMismatch then
-			if now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarText(seaNoticeText)
-			elseif questStatusLabel then SetTopBarText(questStatusLabel)
-			elseif hopStatusOverride and now < hopStatusUntil then SetTopBarText(hopStatusOverride)
-			elseif activeBuyLabel then SetTopBarText(activeBuyLabel)
+			if hopStatusOverride and now < hopStatusUntil then SetTopBarText(hopStatusOverride)
+			elseif now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarStatus(seaNoticeText, 5)
+			elseif questStatusLabel then SetTopBarStatus(questStatusLabel, 5)
+			elseif activeBuyLabel then SetTopBarStatus(activeBuyLabel, 5)
 			elseif isBoss and isBossAlive then SetTopBarText("Fight Boss " .. tostring(targetName))
 			elseif isEvent and eventOk then SetTopBarText(eventLabel or targetName)
 			elseif Config.AutoHop and isHaki then
