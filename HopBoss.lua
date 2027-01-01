@@ -74,6 +74,7 @@ local Config = {
 
 	AutoFarmTarget = false,
 	AutoPirate = false,
+	TweenToMirage = false,
 	AutoBuyHakiColor = false,
 	AutoYamaHop = false,
 	AutoTushitaHop = false,
@@ -263,12 +264,18 @@ local UpdateServerStatusTab = function() end
 local FluentLib, FluentWindow = nil, nil
 local UI_Toggles = {}
 
-local function NotifyFluent(title, content, duration)
-	if FluentLib and type(FluentLib.Notify) == "function" then
-		pcall(function()
-			FluentLib:Notify({ Title = tostring(title or "tawxm"), Content = tostring(content or ""), Duration = math.max(5, duration or 5) })
-		end)
-	end
+local function SetTopBarStatus(txt, dur)
+	local now = os.clock()
+	local hold = tonumber(dur) or 5
+	if hold < 5 then hold = 5 end
+	hopStatusOverride = tostring(txt or "")
+	hopStatusUntil = math.max(hopStatusUntil, now + hold)
+	SetTopBarText(hopStatusOverride)
+end
+
+-- Mọi thông báo chỉ gửi lên thanh ngang (5s), không gửi Fluent popup
+local function NotifyFluent(_title, content, duration)
+	SetTopBarStatus(content, duration or 5)
 end
 
 local function SetToggleValue(key, val)
@@ -276,14 +283,6 @@ local function SetToggleValue(key, val)
 	SaveConfig()
 	local t = UI_Toggles[key]
 	if t and type(t.SetValue) == "function" then pcall(function() t:SetValue(val) end) end
-end
-
-local function SetTopBarStatus(txt, dur)
-	local now = os.clock()
-	local hold = math.max(5, tonumber(dur) or 5)
-	hopStatusOverride = tostring(txt or "")
-	hopStatusUntil = math.max(hopStatusUntil, now + hold)
-	SetTopBarText(hopStatusOverride)
 end
 
 local function IsAlive(inst) return typeof(inst) == "Instance" and inst.Parent ~= nil end
@@ -543,7 +542,11 @@ end
 local function FindMirageIsland()
 	local map = workspace:FindFirstChild("Map")
 	local locations = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations")
-	return (map and map:FindFirstChild("MysticIsland")) or (locations and locations:FindFirstChild("Mirage Island"))
+	local island = (map and map:FindFirstChild("MysticIsland")) or (locations and locations:FindFirstChild("Mirage Island"))
+	if not island then return nil end
+	local pivot = island:GetPivot()
+	if not pivot or pivot.Position.Magnitude < 50 then return nil end
+	return island
 end
 
 local function GetMirageHighestPos(island)
@@ -554,6 +557,14 @@ local function GetMirageHighestPos(island)
 		if p:IsA("BasePart") and p.Position.Y > bestY then bestY = p.Position.Y; bestPos = p.Position + Vector3.new(0, 6, 0) end
 	end
 	return bestPos
+end
+
+local function IsPlayerOnMirageIsland(island)
+	if not island then return false end
+	local _, _, hrp = GetCharState()
+	if not hrp then return false end
+	local center = island:GetPivot().Position
+	return (hrp.Position - center).Magnitude <= 950
 end
 
 local function FindBlueGear(island)
@@ -720,7 +731,7 @@ end
 print("[tawxm] Step 3: HUD OK")
 
 local function IsFarmingActive()
-	return Config.AutoFarmTarget or Config.AutoPirate or Config.AutoYamaHop or Config.AutoTushitaHop or Config.AutoPullLever
+	return Config.AutoFarmTarget or Config.AutoPirate or Config.TweenToMirage or Config.AutoYamaHop or Config.AutoTushitaHop or Config.AutoPullLever
 end
 
 local AttackConfig = {
@@ -1146,6 +1157,24 @@ local function StepAutoBuyHakiColor(dt)
 	SetTopBarStatus(activeBuyLabel, 5)
 end
 
+local function StepTweenToMirage(dt)
+	local island = FindMirageIsland()
+	if not island then
+		questStatusLabel = "No Mirage Island"; SetTopBarStatus(questStatusLabel, 5)
+		return
+	end
+	if IsPlayerOnMirageIsland(island) then
+		questStatusLabel = "On Mirage Island"; SetTopBarStatus(questStatusLabel, 5)
+		return
+	end
+	local topPos = GetMirageHighestPos(island)
+	if not topPos then return end
+	local reached = StepGlideToPos(topPos, "Tween to Mirage", dt)
+	if reached then
+		questStatusLabel = "Arrived Mirage Island"; SetTopBarStatus(questStatusLabel, 5)
+	end
+end
+
 local function TravelToSea(requiredSea)
 	local args = SeaTravelArgs[requiredSea]
 	if not args or seaTravelAttempted then return false end
@@ -1153,7 +1182,7 @@ local function TravelToSea(requiredSea)
 	if (now - lastSeaTravelAt) < 12 then return true end
 	lastSeaTravelAt = now; seaTravelAttempted = true
 	local msg = "Teleport to " .. requiredSea
-	seaNoticeText = msg; seaNoticeUntil = now + 10; SetTopBarStatus(msg, 5)
+	seaNoticeText = msg; seaNoticeUntil = now + 5; SetTopBarStatus(msg, 5)
 	SyncAutoLoadQueue()
 	task.spawn(function() InvokeCommF(table.unpack(args)) end)
 	return true
@@ -1266,7 +1295,7 @@ local function TeleportToJobId(jobId, labelText)
 	hopGeneration = hopGeneration + 1
 	local myGen = hopGeneration
 	lastJobId = jobId; tried[jobId] = true
-	SetTopBarStatus(labelText or ("Hop to " .. tostring(jobId)), 6)
+	SetTopBarStatus(labelText or ("Hop to " .. tostring(jobId)), 5)
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
 	if browser and browser:IsA("RemoteFunction") then pcall(function() browser:InvokeServer("teleport", jobId) end)
 	else pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end) end
@@ -1296,7 +1325,7 @@ local function HopToServer(targetName, immediate)
 	local myGen = hopGeneration
 	local useFresh = forceFreshNextHop; forceFreshNextHop = false
 
-	SetTopBarStatus("Finding " .. targetName .. "...", 6)
+	SetTopBarStatus("Finding " .. targetName .. "...", 5)
 	local deadline = os.clock() + Config.HopSearchTimeout
 	local attempt, jobId = 0, nil
 	while os.clock() < deadline and myGen == hopGeneration do
@@ -1659,7 +1688,7 @@ else
 		Tabs.Hop:AddButton({
 			Title = "Hop Now",
 			Callback = function()
-				NotifyFluent("Auto Hop", "Finding server for " .. tostring(Config.HopTarget) .. "...", 5)
+				SetTopBarStatus("Finding " .. tostring(Config.HopTarget) .. "...", 5)
 				task.spawn(function() HopToServer(Config.HopTarget, true) end)
 			end,
 		})
@@ -1692,12 +1721,12 @@ else
 				SetTopBarStatus("No server " .. tName, 5)
 			else
 				selectedManualLabel = labels[1]
+				SetTopBarStatus("Found " .. tostring(#entries) .. " servers", 5)
 			end
 			if ServerDropdown then
 				if ServerDropdown.SetValues then pcall(function() ServerDropdown:SetValues(labels) end) end
 				if ServerDropdown.SetValue and selectedManualLabel then pcall(function() ServerDropdown:SetValue(selectedManualLabel) end) end
 			end
-			NotifyFluent("Manual Hop", "Found " .. tostring(#entries) .. " servers for " .. tName, 5)
 		end
 
 		Tabs.ManualHop:AddDropdown("ManualTarget", {
@@ -1760,6 +1789,17 @@ else
 		UI_Toggles.AutoPirate = Tabs.Farm:AddToggle("AutoPirate", {
 			Title = "Auto Pirate", Default = Config.AutoPirate,
 			Callback = function(v) Config.AutoPirate = (v == true); SaveConfig() end,
+		})
+		UI_Toggles.TweenToMirage = Tabs.Farm:AddToggle("TweenToMirage", {
+			Title = "Tween to mirage island", Default = Config.TweenToMirage,
+			Callback = function(v)
+				Config.TweenToMirage = (v == true)
+				if Config.TweenToMirage then
+					local isl = FindMirageIsland()
+					SetTopBarStatus(isl and "Checking Mirage Island..." or "No Mirage Island", 5)
+				end
+				SaveConfig()
+			end,
 		})
 		UI_Toggles.AutoBuyHakiColor = Tabs.Farm:AddToggle("AutoBuyHakiColor", {
 			Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor,
@@ -1833,7 +1873,7 @@ else
 			Title = "Scan Attack Remotes",
 			Callback = function()
 				AttackEngine.ScanRemotes(true)
-				NotifyFluent("AttackEngine", "Rescanned Net/Remotes", 5)
+				SetTopBarStatus("Rescanned Net/Remotes", 5)
 			end,
 		})
 
@@ -1931,7 +1971,10 @@ RunService.Heartbeat:Connect(function(dt)
 		if StepExitCursedShipIfNeeded(dt) then return end
 		StepAutoPullLever(dt)
 	else
-		if Config.AutoPirate and CanRunAutoPirate() then
+		if Config.TweenToMirage then
+			if StepExitCursedShipIfNeeded(dt) then return end
+			StepTweenToMirage(dt)
+		elseif Config.AutoPirate and CanRunAutoPirate() then
 			if StepExitCursedShipIfNeeded(dt) then return end
 			local raidCount, raidPart, raidName = GetCastleRaidStatus()
 			if raidCount > 0 and IsModelAlive(raidPart) then
