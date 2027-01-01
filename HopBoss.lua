@@ -15,6 +15,7 @@ end
 
 local ConfigFile = "tawxm_config.json"
 local TOGGLE_IMAGE_URL = "https://i.ibb.co/vx2SbTw4/2300.png"
+local TOGGLE_ROBLOX_ASSET_ID = "" -- Điền "rbxassetid://..." nếu đã upload lên Roblox
 local FOUR_HOURS = 4 * 3600
 local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
 local CASTLE_RADIUS = 1800
@@ -76,7 +77,7 @@ local Config = {
 	HopTarget = "Dough King",
 	ManualTarget = "Dough King",
 	HopDelay = 4,
-	HopSearchTimeout = 5,
+	HopSearchTimeout = 6,
 
 	AutoFarmTarget = false,
 	AutoPirate = false,
@@ -162,6 +163,25 @@ BossSeaMap["rip_indra"] = "Sea 3"
 
 local SeaByPlaceId = { [2753915549] = "Sea 1", [4442272183] = "Sea 2", [7449423635] = "Sea 3" }
 local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelDressrosa" }, ["Sea 3"] = { "TravelZou" } }
+
+local function HttpGetSafe(url)
+	local headers = { ["User-Agent"] = "Mozilla/5.0" }
+	if type(syn) == "table" and type(syn.request) == "function" then
+		local ok, r = pcall(syn.request, { Url = url, Method = "GET", Headers = headers })
+		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
+	end
+	if type(request) == "function" then
+		local ok, r = pcall(request, { Url = url, Method = "GET", Headers = headers })
+		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
+	end
+	if type(http) == "table" and type(http.request) == "function" then
+		local ok, r = pcall(http.request, { Url = url, Method = "GET", Headers = headers })
+		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
+	end
+	local ok, raw = pcall(function() return game:HttpGet(url) end)
+	if ok and type(raw) == "string" and raw ~= "" then return raw end
+	return nil
+end
 
 local function GetCommF()
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
@@ -436,7 +456,6 @@ local function FindNearestIslandName(pos)
 	return bestName, bestDist
 end
 
--- Smart Portal Routing (prefers connected portal island if target is near one)
 local function FindPortalRoute(fromPos, targetPos)
 	local fromIsland = FindNearestIslandName(fromPos)
 	local toIsland, distToCenter = FindNearestIslandName(targetPos)
@@ -818,38 +837,34 @@ local function CheckEventOrNpcPresent(targetName)
 	return false, nil
 end
 
--- Toggle Image Loader (tries direct asset, custom file, and executor helpers)
+-- Toggle Image Loader (Roblox asset ID first, then verified PNG custom asset)
+local function IsPngBytes(raw)
+	if type(raw) ~= "string" or #raw < 8 then return false end
+	return raw:sub(1, 8) == "\137PNG\r\n\26\n"
+end
+
 local function ResolveToggleImage()
-	local headers = { ["User-Agent"] = "Mozilla/5.0" }
-	local okGet, bytes = pcall(function()
-		if syn and type(syn.request) == "function" then
-			local r = syn.request({ Url = TOGGLE_IMAGE_URL, Method = "GET", Headers = headers })
-			return r and r.Body
-		elseif type(request) == "function" then
-			local r = request({ Url = TOGGLE_IMAGE_URL, Method = "GET", Headers = headers })
-			return r and r.Body
-		end
-		return game:HttpGet(TOGGLE_IMAGE_URL)
-	end)
-	if okGet and type(bytes) == "string" and #bytes > 200 then
-		if type(writefile) == "function" then
-			local path = "tawxm_toggle.png"
-			if pcall(writefile, path, bytes) then
-				if type(getcustomasset) == "function" then
-					local okA, asset = pcall(getcustomasset, path)
-					if okA and type(asset) == "string" and asset ~= "" then return asset end
-				end
-				if type(getsynasset) == "function" then
-					local okS, asset = pcall(getsynasset, path)
-					if okS and type(asset) == "string" and asset ~= "" then return asset end
-				end
+	if TOGGLE_ROBLOX_ASSET_ID ~= "" then
+		return TOGGLE_ROBLOX_ASSET_ID
+	end
+	local bytes = HttpGetSafe(TOGGLE_IMAGE_URL)
+	if IsPngBytes(bytes) and type(writefile) == "function" then
+		local path = "tawxm_toggle.png"
+		if pcall(writefile, path, bytes) then
+			if type(getcustomasset) == "function" then
+				local okA, asset = pcall(getcustomasset, path)
+				if okA and type(asset) == "string" and asset ~= "" then return asset end
+			end
+			if type(getsynasset) == "function" then
+				local okS, asset = pcall(getsynasset, path)
+				if okS and type(asset) == "string" and asset ~= "" then return asset end
 			end
 		end
 	end
-	return TOGGLE_IMAGE_URL
+	return ""
 end
 
--- Balanced Top Bar & Large Toggle Button
+-- Auto-sizing Pill + Hold-to-Drag Toggle Button
 local TopHudLabel = nil
 do
 	local parentGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -862,9 +877,9 @@ do
 
 	local toggleBtn = Instance.new("ImageButton")
 	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5); toggleBtn.Position = UDim2.new(0, 10, 0.5, 0)
-	toggleBtn.Size = UDim2.fromOffset(52, 52); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
+	toggleBtn.Size = UDim2.fromOffset(54, 54); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
 	toggleBtn.AutoButtonColor = false; toggleBtn.ScaleType = Enum.ScaleType.Crop
-	toggleBtn.Parent = sg
+	toggleBtn.Active = true; toggleBtn.Parent = sg
 	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
 
 	local idleGrad = ColorSequence.new({
@@ -886,43 +901,105 @@ do
 
 	local fallbackLbl = Instance.new("TextLabel")
 	fallbackLbl.Size = UDim2.fromScale(1, 1); fallbackLbl.BackgroundTransparency = 1
-	fallbackLbl.Font = Enum.Font.GothamBold; fallbackLbl.TextSize = 13; fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
-	fallbackLbl.Text = "UI"; fallbackLbl.Visible = false; fallbackLbl.Parent = toggleBtn
+	fallbackLbl.Font = Enum.Font.GothamBold; fallbackLbl.TextSize = 14; fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
+	fallbackLbl.Text = "UI"; fallbackLbl.Visible = true; fallbackLbl.Parent = toggleBtn
 
+	-- Auto-width Pill
 	local frame = Instance.new("Frame")
 	frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0); frame.Position = UDim2.new(0.5, 0, 0, 6)
-	frame.Size = UDim2.fromOffset(148, 30); frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
-	frame.BackgroundTransparency = 0.08; frame.Parent = sg
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 13)
+	frame.AutomaticSize = Enum.AutomaticSize.X; frame.Size = UDim2.fromOffset(0, 32)
+	frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30); frame.BackgroundTransparency = 0.08; frame.Parent = sg
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
+
+	local pillConstraint = Instance.new("UISizeConstraint")
+	pillConstraint.MinSize = Vector2.new(112, 32); pillConstraint.MaxSize = Vector2.new(340, 32)
+	pillConstraint.Parent = frame
+
+	local pillPadding = Instance.new("UIPadding")
+	pillPadding.PaddingLeft = UDim.new(0, 10); pillPadding.PaddingRight = UDim.new(0, 12)
+	pillPadding.Parent = frame
+
+	local pillLayout = Instance.new("UIListLayout")
+	pillLayout.FillDirection = Enum.FillDirection.Horizontal
+	pillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	pillLayout.Padding = UDim.new(0, 7)
+	pillLayout.Parent = frame
 
 	local pillStroke = Instance.new("UIStroke"); pillStroke.Thickness = 1.8; pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	pillStroke.Color = Color3.fromRGB(255, 255, 255); pillStroke.Parent = frame
 	local pillGrad = Instance.new("UIGradient"); pillGrad.Color = idleGrad; pillGrad.Parent = pillStroke
 
 	local dot = Instance.new("Frame")
-	dot.Size = UDim2.fromOffset(7, 7); dot.Position = UDim2.new(0, 8, 0.5, -3.5)
-	dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135); dot.BorderSizePixel = 0; dot.Parent = frame
+	dot.Size = UDim2.fromOffset(8, 8); dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135)
+	dot.BorderSizePixel = 0; dot.Parent = frame
 	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -22, 1, 0); lbl.Position = UDim2.new(0, 19, 0, 0); lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 10; lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextTruncate = Enum.TextTruncate.AtEnd; lbl.TextColor3 = Color3.fromRGB(224, 242, 254)
-	lbl.Text = "tawxm"; lbl.Parent = frame
+	lbl.AutomaticSize = Enum.AutomaticSize.X; lbl.Size = UDim2.fromOffset(0, 24)
+	lbl.BackgroundTransparency = 1; lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.TextColor3 = Color3.fromRGB(224, 242, 254); lbl.Text = "tawxm"; lbl.Parent = frame
 	TopHudLabel = lbl
 
 	task.spawn(function()
 		local imgId = ResolveToggleImage()
-		if toggleBtn.Parent then toggleBtn.Image = imgId end
-		for _ = 1, 10 do
-			task.wait(0.35)
-			if not toggleBtn.Parent then return end
-			if toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero then
-				fallbackLbl.Visible = false; return
+		if imgId ~= "" and toggleBtn.Parent then
+			toggleBtn.Image = imgId
+			for _ = 1, 12 do
+				task.wait(0.35)
+				if not toggleBtn.Parent then return end
+				if toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero then
+					fallbackLbl.Visible = false; return
+				end
 			end
 		end
-		if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
-			fallbackLbl.Visible = true
+		fallbackLbl.Visible = true
+	end)
+
+	-- Hold-to-Drag (must hold >= 0.25s before dragging)
+	local HOLD_TO_DRAG_SEC = 0.25
+	local activeInput = nil
+	local pressClock = 0
+	local dragStartPos = Vector2.zero
+	local btnStartPos = UDim2.new()
+	local isDragging = false
+
+	toggleBtn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			activeInput = input
+			pressClock = os.clock()
+			dragStartPos = input.Position
+			btnStartPos = toggleBtn.Position
+			isDragging = false
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if activeInput and input == activeInput then
+			local held = os.clock() - pressClock
+			local delta = input.Position - dragStartPos
+			if not isDragging and held >= HOLD_TO_DRAG_SEC and delta.Magnitude >= 4 then
+				isDragging = true
+				btnStroke.Thickness = 3.2
+			end
+			if isDragging then
+				toggleBtn.Position = UDim2.new(
+					btnStartPos.X.Scale, btnStartPos.X.Offset + delta.X,
+					btnStartPos.Y.Scale, btnStartPos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if activeInput and input == activeInput then
+			local wasDragging = isDragging
+			activeInput = nil
+			isDragging = false
+			btnStroke.Thickness = 2.2
+			if not wasDragging then
+				if FluentWindow and FluentWindow.Minimize then pcall(function() FluentWindow:Minimize() end) end
+			end
 		end
 	end)
 
@@ -943,10 +1020,6 @@ do
 		borderGrad.Color = isWorkingState and workingGrad or idleGrad
 		lbl.TextColor3 = isWorkingState and Color3.fromRGB(254, 249, 195) or Color3.fromRGB(224, 242, 254)
 	end
-
-	toggleBtn.Activated:Connect(function()
-		if FluentWindow and FluentWindow.Minimize then pcall(function() FluentWindow:Minimize() end) end
-	end)
 end
 
 SetTopBarText = function(txt)
@@ -1505,8 +1578,8 @@ local function FetchServersForTarget(targetName, forceFresh)
 	for _, apiName in ipairs(ApiTargetAliases[targetName] or { targetName }) do
 		local url = "https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode(apiName)
 		if forceFresh then url = url .. "&_t=" .. tostring(math.floor(os.clock())) .. "_" .. tostring(math.random(100, 999)) end
-		local okGet, raw = pcall(function() return game:HttpGet(url) end)
-		if okGet and type(raw) == "string" and raw ~= "" then
+		local raw = HttpGetSafe(url)
+		if raw then
 			local okDec, result = pcall(function() return HttpService:JSONDecode(raw) end)
 			local list = (okDec and type(result) == "table") and (type(result.data) == "table" and result.data or result) or nil
 			if type(list) == "table" then
@@ -1526,8 +1599,8 @@ local function FetchRobloxFallbackServer()
 	local cursor = ""
 	for _ = 1, 2 do
 		local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s", game.PlaceId, cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or "")
-		local okGet, raw = pcall(function() return game:HttpGet(url) end)
-		if not okGet or type(raw) ~= "string" or raw == "" then break end
+		local raw = HttpGetSafe(url)
+		if not raw then break end
 		local okDec, data = pcall(function() return HttpService:JSONDecode(raw) end)
 		if not okDec or type(data) ~= "table" or type(data.data) ~= "table" then break end
 		for _, s in ipairs(data.data) do
@@ -1550,8 +1623,9 @@ end
 local function SkipFailedJobAndHop(reason)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer = false, false, false
+	noServerRetryAt = os.clock() + 3
 	hopGeneration = hopGeneration + 1
-	SetHopNotice(reason or "Hop failed", 6)
+	SetHopNotice(reason or "Hop failed, retry", 6)
 end
 
 local function TeleportToJobId(jobId, labelText)
@@ -1562,17 +1636,23 @@ local function TeleportToJobId(jobId, labelText)
 	local myGen = hopGeneration
 	lastJobId = jobId; tried[jobId] = true
 	SetHopNotice(labelText or ("Hop -> " .. string.sub(jobId, 1, 8)), 12)
+
+	local teleOk = false
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-	if browser and browser:IsA("RemoteFunction") then pcall(function() browser:InvokeServer("teleport", jobId) end)
-	else pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end) end
-	task.delay(12, function() if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop timeout") end end)
+	if browser and browser:IsA("RemoteFunction") then
+		teleOk = pcall(function() browser:InvokeServer("teleport", jobId) end)
+	end
+	if not teleOk then
+		pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
+	end
+	task.delay(10, function() if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop timeout") end end)
 	return true
 end
 
 local function HopToServer(targetName, immediate)
 	if not immediate and not Config.AutoHop then return false end
 	if immediate then hopAttemptedThisServer, hopInFlight, busy = false, false, false; hopGeneration = hopGeneration + 1 end
-	if hopInFlight or busy or (not immediate and hopAttemptedThisServer) then return false end
+	if hopInFlight or busy then return false end
 	if CheckBossSeaMismatch(targetName, immediate) then return false end
 	if IsEventTarget(targetName) then
 		local okEvt, evtLabel = CheckEventOrNpcPresent(targetName)
@@ -1598,8 +1678,9 @@ local function HopToServer(targetName, immediate)
 	end
 	if myGen ~= hopGeneration then hopInFlight, busy = false, false; return false end
 	if not jobId then
-		SetHopNotice("No srv " .. targetName, 7)
-		noServerRetryAt = os.clock() + 8; forceFreshNextHop = true
+		SetHopNotice("No srv " .. targetName, 6)
+		noServerRetryAt = os.clock() + math.max(4, Config.HopDelay)
+		forceFreshNextHop = true
 		hopAttemptedThisServer, hopInFlight, busy = false, false, false; return false
 	end
 	hopInFlight, busy = false, false
@@ -1755,9 +1836,9 @@ end
 
 local function HopToIndraTushita()
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-	local ok, result = pcall(function()
-		return HttpService:JSONDecode(game:HttpGet("https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode("rip_indra True Form")))
-	end)
+	local raw = HttpGetSafe("https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode("rip_indra True Form"))
+	local ok, result = false, nil
+	if raw then ok, result = pcall(function() return HttpService:JSONDecode(raw) end) end
 	if browser and ok and type(result) == "table" and type(result.data) == "table" then
 		for _, s in ipairs(result.data) do
 			if not Config.AutoTushitaHop then return end
@@ -1847,8 +1928,8 @@ local FLUENT_SOURCES = {
 
 local function FetchFluentLibrary()
 	for _, url in ipairs(FLUENT_SOURCES) do
-		local okGet, raw = pcall(function() return game:HttpGet(url) end)
-		if okGet and type(raw) == "string" and #raw > 500 then
+		local raw = HttpGetSafe(url)
+		if raw and #raw > 500 then
 			local okLoad, lib = pcall(function() return loadstring(raw)() end)
 			if okLoad and type(lib) == "table" and type(lib.CreateWindow) == "function" then return lib end
 		end
@@ -1924,7 +2005,10 @@ if Fluent then
 			Callback = function(v)
 				Config.AutoHop = (v == true); checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
 				SetTopBarWorking(Config.AutoHop or hopInFlight); SaveConfig()
-				if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
+				if Config.AutoHop then
+					CheckBossSeaMismatch(Config.HopTarget, false)
+					task.spawn(function() HopToServer(Config.HopTarget, true) end)
+				end
 			end,
 		})
 
@@ -2051,14 +2135,14 @@ task.spawn(function()
 		elseif not seaMismatch then
 			if now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarText(seaNoticeText)
 			elseif Config.AutoHop and isHaki then
-				if not hopInFlight and not hopAttemptedThisServer and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
+				if not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
 					lastHopTry = now; task.spawn(function() HopToServer(targetName, false) end)
 				end
 				SetTopBarText(activeBuyLabel or ("Hop " .. targetName))
 			elseif Config.AutoHop and checkMissingSince then
 				local remain = math.max(0, math.ceil(5 - (now - checkMissingSince)))
 				if remain > 0 then SetTopBarText("Chk " .. tostring(remain) .. "s")
-				elseif not hopInFlight and not hopAttemptedThisServer and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
+				elseif not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
 					lastHopTry = now; task.spawn(function() HopToServer(targetName, false) end)
 				end
 			elseif isBoss and isBossAlive then SetTopBarText("Boss " .. tostring(targetName))
