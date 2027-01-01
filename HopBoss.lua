@@ -112,9 +112,9 @@ local ApiTargetAliases = {
 	["Pure Red"] = { "Pure Red", "PureRed", "Haki Color", "Aura Color" },
 	["Snow White"] = { "Snow White", "SnowWhite", "Haki Color", "Aura Color" },
 	["Winter Sky"] = { "Winter Sky", "WinterSky", "Haki Color", "Aura Color" },
-	["Cake Prince"] = { "Cake Prince", "Cake Queen", "Dough King" },
-	["Cake Queen"] = { "Cake Queen", "Cake Prince", "Dough King" },
-	["Dough King"] = { "Dough King", "Cake Prince" },
+	["Cake Prince"] = { "Cake Prince" },
+	["Cake Queen"] = { "Cake Queen" },
+	["Dough King"] = { "Dough King" },
 	["Tyrant of the Skies"] = { "Tyrant of the Skies", "Tyrant", "Tiki Boss" },
 	["Soul Reaper"] = { "Soul Reaper", "Reaper", "Hallow Scythe" },
 	["Darkbeard"] = { "Darkbeard", "Blackbeard" },
@@ -131,12 +131,6 @@ for _, b in ipairs(BossList) do
 end
 BossTargets["rip_indra"] = true
 BossSeaMap["rip_indra"] = "Sea 3"
-
-local CakeBossTargets = {
-	["Cake Prince"] = true,
-	["Cake Queen"] = true,
-	["Dough King"] = true,
-}
 
 local SeaByPlaceId = {
 	[2753915549] = "Sea 1",
@@ -270,7 +264,7 @@ local lastHopTry = 0
 local hopGeneration = 0
 local checkMissingSince = nil
 local noServerRetryAt = 0
-local forceFreshNextHop = false
+local forceFreshNextHop = true
 local activeFightLabel = nil
 local activeBuyLabel = nil
 local questStatusLabel = nil
@@ -284,6 +278,7 @@ local cakeQueenCutsceneUntil = 0
 local hopStatusOverride = nil
 local hopStatusUntil = 0
 local tushitaPortalEntered = false
+local lastYamaPromptAt = 0
 
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
@@ -1219,15 +1214,23 @@ local function EntryMatchesTarget(entryName, targetName, apiName)
 	local e = string.lower(entryName or "")
 	local t = string.lower(targetName or "")
 	local a = string.lower(apiName or "")
-	if e == "" then return true end
+	if e == "" then return false end
+
+	if targetName == "Cake Prince" then
+		return e:find("cake prince", 1, true) ~= nil and not e:find("queen", 1, true)
+	end
+	if targetName == "Cake Queen" then
+		return e:find("cake queen", 1, true) ~= nil
+	end
+	if targetName == "Dough King" then
+		return e:find("dough king", 1, true) ~= nil
+	end
+
 	if e == a or e == t then return true end
 	if a ~= "" and e:find(a, 1, true) then return true end
 
 	if IsHakiColorTarget(targetName) then
 		return e:find(t, 1, true) or e:find("haki", 1, true) or e:find("aura", 1, true) or e:find("color", 1, true)
-	end
-	if CakeBossTargets[targetName] then
-		return e:find("cake", 1, true) or e:find("dough", 1, true)
 	end
 	if t:find("indra", 1, true) or a:find("indra", 1, true) then
 		return e:find("indra", 1, true)
@@ -1256,43 +1259,18 @@ local function EntryMatchesTarget(entryName, targetName, apiName)
 	return false
 end
 
-local function FetchRobloxFallbackServer()
-	local cursor = ""
-	for _ = 1, 2 do
-		local url = string.format(
-			"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
-			game.PlaceId,
-			cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
-		)
-		local okGet, raw = pcall(function() return game:HttpGet(url) end)
-		if not okGet or type(raw) ~= "string" or raw == "" then break end
-		local okDec, data = pcall(function() return HttpService:JSONDecode(raw) end)
-		if not okDec or type(data) ~= "table" or type(data.data) ~= "table" then break end
-
-		for _, s in ipairs(data.data) do
-			local id = s.id
-			local playing = tonumber(s.playing) or 12
-			local maxPlayers = tonumber(s.maxPlayers) or 12
-			if type(id) == "string" and id ~= game.JobId and playing < maxPlayers and not tried[id] then
-				return id
-			end
-		end
-		cursor = type(data.nextPageCursor) == "string" and data.nextPageCursor or ""
-		if cursor == "" then break end
-	end
-	return nil
-end
-
 local function FetchServer(targetName, forceFresh)
 	local aliases = ApiTargetAliases[targetName] or { targetName }
 	local candidates = {}
+	local nonce = tostring(math.floor(os.clock() * 1000)) .. "_" .. tostring(math.random(1000, 9999))
 
 	for _, apiName in ipairs(aliases) do
 		local url = "https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode(apiName)
-		if forceFresh then
-			url = url .. "&_t=" .. tostring(math.floor(os.clock())) .. "_" .. tostring(math.random(100, 999))
+			.. "&refresh=1&_t=" .. nonce
+		local okGet, raw = pcall(function() return game:HttpGet(url, true) end)
+		if not okGet then
+			okGet, raw = pcall(function() return game:HttpGet(url) end)
 		end
-		local okGet, raw = pcall(function() return game:HttpGet(url) end)
 		if okGet and type(raw) == "string" and raw ~= "" then
 			local okDec, result = pcall(function() return HttpService:JSONDecode(raw) end)
 			local list = (okDec and type(result) == "table") and (type(result.data) == "table" and result.data or result) or nil
@@ -1324,7 +1302,7 @@ local function FetchServer(targetName, forceFresh)
 		return candidates[1]
 	end
 
-	return FetchRobloxFallbackServer()
+	return nil
 end
 
 local function SkipFailedJobAndHop(reason)
@@ -1356,25 +1334,34 @@ local function HopToServer(targetName, immediate)
 	hopAttemptedThisServer = true; hopInFlight = true; busy = true
 	hopGeneration = hopGeneration + 1
 	local myGen = hopGeneration
-	local useFresh = forceFreshNextHop
-	forceFreshNextHop = false
+	forceFreshNextHop = true
 
 	SetTopBarStatus("Finding " .. targetName .. "...", 6)
 	local deadline = os.clock() + Config.HopSearchTimeout
 	local attempt, jobId = 0, nil
 	while os.clock() < deadline and myGen == hopGeneration do
 		attempt = attempt + 1
-		jobId = FetchServer(targetName, useFresh or attempt > 1)
+		jobId = FetchServer(targetName, true)
 		if jobId then break end
 		task.wait(1)
 	end
 
 	if myGen ~= hopGeneration then hopInFlight = false; busy = false; return false end
 	if not jobId then
-		SetTopBarStatus("No server (" .. targetName .. ")", 6)
-		noServerRetryAt = os.clock() + 8; forceFreshNextHop = true
+		local waitSec = 5
+		noServerRetryAt = os.clock() + waitSec
+		forceFreshNextHop = true
 		table.clear(tried)
 		hopAttemptedThisServer = false; hopInFlight = false; busy = false
+
+		task.spawn(function()
+			for rem = waitSec, 1, -1 do
+				if not Config.AutoHop and myGen ~= hopGeneration then break end
+				if hopInFlight or busy then break end
+				SetTopBarStatus("No server (" .. targetName .. ") - " .. tostring(rem) .. "s", 1.2)
+				task.wait(1)
+			end
+		end)
 		return false
 	end
 
@@ -1558,6 +1545,11 @@ local function RefreshEliteState(force)
 
 	local commF = GetCommF()
 	if commF then
+		local okP, pRes = pcall(function() return commF:InvokeServer("EliteHunter", "Progress") end)
+		if okP and tonumber(pRes) then
+			cachedEliteProgress = tonumber(pRes)
+		end
+
 		local okQ, qRes = pcall(function() return commF:InvokeServer("EliteHunter") end)
 		if okQ and qRes ~= nil then
 			cachedEliteQuestText = tostring(qRes)
@@ -1566,46 +1558,68 @@ local function RefreshEliteState(force)
 				cachedEliteTargetName = parsed
 			end
 		end
-
-		local okP, pRes = pcall(function() return commF:InvokeServer("EliteHunter", "Progress") end)
-		if okP and tonumber(pRes) then
-			cachedEliteProgress = tonumber(pRes)
-		end
 	end
 
 	return cachedEliteProgress, cachedEliteTargetName, cachedEliteQuestText
 end
 
 local function FindLiveElite(wantedName)
-	local enemies = workspace:FindFirstChild("Enemies")
-	if not enemies then return nil, nil end
-
+	local searchRoots = {
+		workspace:FindFirstChild("Enemies"),
+		ReplicatedStorage,
+	}
 	local wantedLower = wantedName and string.lower(tostring(wantedName)) or nil
-	if wantedLower and wantedLower ~= "" then
-		for _, obj in ipairs(enemies:GetChildren()) do
-			if obj:IsA("Model") and string.lower(obj.Name):find(wantedLower, 1, true) then
-				local hum, hrp = obj:FindFirstChildOfClass("Humanoid"), GetHRP(obj)
-				if hum and hrp and hum.Health > 0 then
-					return hrp, obj.Name
-				end
-			end
-		end
-	end
 
-	for _, obj in ipairs(enemies:GetChildren()) do
-		if obj:IsA("Model") then
-			local lower = string.lower(obj.Name)
-			for _, ename in ipairs(ELITE_NAMES) do
-				if lower:find(string.lower(ename), 1, true) then
+	for _, root in ipairs(searchRoots) do
+		if root and wantedLower and wantedLower ~= "" then
+			for _, obj in ipairs(root:GetChildren()) do
+				if obj:IsA("Model") and string.lower(obj.Name):find(wantedLower, 1, true) then
 					local hum, hrp = obj:FindFirstChildOfClass("Humanoid"), GetHRP(obj)
 					if hum and hrp and hum.Health > 0 then
-						return hrp, obj.Name
+						return hrp, obj.Name, root
 					end
 				end
 			end
 		end
 	end
-	return nil, nil
+
+	for _, root in ipairs(searchRoots) do
+		if root then
+			for _, obj in ipairs(root:GetChildren()) do
+				if obj:IsA("Model") then
+					local lower = string.lower(obj.Name)
+					for _, ename in ipairs(ELITE_NAMES) do
+						if lower:find(string.lower(ename), 1, true) then
+							local hum, hrp = obj:FindFirstChildOfClass("Humanoid"), GetHRP(obj)
+							if hum and hrp and hum.Health > 0 then
+								return hrp, obj.Name, root
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil, nil, nil
+end
+
+local function TryPullYamaShrine()
+	local now = os.clock()
+	if (now - lastYamaPromptAt) < 1.5 then return end
+	lastYamaPromptAt = now
+	local map = workspace:FindFirstChild("Map")
+	local searchRoot = (map and map:FindFirstChild("Turtle")) or workspace
+	for _, d in ipairs(searchRoot:GetDescendants()) do
+		if d:IsA("BasePart") and (d.Position - YAMA_SHRINE_POS).Magnitude <= 80 then
+			for _, child in ipairs(d:GetDescendants()) do
+				if child:IsA("ProximityPrompt") and typeof(fireproximityprompt) == "function" then
+					pcall(fireproximityprompt, child)
+				elseif child:IsA("ClickDetector") and typeof(fireclickdetector) == "function" then
+					pcall(fireclickdetector, child)
+				end
+			end
+		end
+	end
 end
 
 local function FindRipIndra()
@@ -1655,25 +1669,33 @@ local function StepAutoYamaHop(dt)
 	end
 	local progress, eliteTargetName = RefreshEliteState(false)
 	if progress >= 30 then
-		questStatusLabel = "Get Yama (" .. tostring(progress) .. "/30)"
+		questStatusLabel = "Pull Yama (" .. tostring(progress) .. "/30)"
 		if StepGlideToPos(YAMA_SHRINE_POS, questStatusLabel, dt) then
-			local commF = GetCommF()
-			if commF then pcall(function() commF:InvokeServer("Loadouts") end) end
+			TryPullYamaShrine()
 		end
 		return
 	end
-	local elitePart, eliteName = FindLiveElite(eliteTargetName)
+	local elitePart, eliteName, sourceRoot = FindLiveElite(eliteTargetName)
 	if elitePart then
 		EnsureWeaponEquipped()
-		StepFollowTarget(elitePart, "Elite " .. tostring(eliteName) .. " (" .. tostring(progress) .. "/30)", dt)
+		if sourceRoot ~= workspace:FindFirstChild("Enemies") then
+			StepGlideToPos(elitePart.Position + Vector3.new(0, Config.HoverHeight, 0), "Locate " .. tostring(eliteName), dt)
+		else
+			StepFollowTarget(elitePart, "Elite " .. tostring(eliteName) .. " (" .. tostring(progress) .. "/30)", dt)
+		end
 		return
 	end
 	if eliteTargetName then
-		questStatusLabel = "Wait " .. eliteTargetName .. " (" .. tostring(progress) .. "/30)"
+		questStatusLabel = "No " .. eliteTargetName .. " (" .. tostring(progress) .. "/30)"
 	else
-		questStatusLabel = "Elite " .. tostring(progress) .. "/30 (enable Auto Hop)"
+		questStatusLabel = "Elite " .. tostring(progress) .. "/30 (no quest)"
 	end
 	SetTopBarText(questStatusLabel)
+
+	if Config.AutoHop and not hopInFlight and not hopAttemptedThisServer and os.clock() >= noServerRetryAt and (os.clock() - lastHopTry) >= Config.HopDelay then
+		lastHopTry = os.clock()
+		task.spawn(function() HopToServer(eliteTargetName or "Elite", false) end)
+	end
 end
 
 local function StepAutoTushitaHop(dt)
@@ -1893,7 +1915,7 @@ UI_Toggles.AutoYamaHop = Tabs.Farm:AddToggle("AutoYamaHop", {
 	Title = "Auto Yama (Hop)",
 	Default = Config.AutoYamaHop,
 	Callback = function(v)
-		Config.AutoYamaHop = v; lastEliteCheckAt = 0; cachedEliteTargetName = nil; itemValuesCache.at = 0; hopAttemptedThisServer = false
+		Config.AutoYamaHop = v; lastEliteCheckAt = 0; cachedEliteTargetName = nil; lastYamaPromptAt = 0; itemValuesCache.at = 0; hopAttemptedThisServer = false
 		SaveConfig()
 		if v then
 			task.spawn(function()
@@ -2016,8 +2038,8 @@ task.spawn(function()
 
 		if not seaMismatch then
 			if now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarText(seaNoticeText)
-			elseif questStatusLabel then SetTopBarText(questStatusLabel)
 			elseif hopStatusOverride and now < hopStatusUntil then SetTopBarText(hopStatusOverride)
+			elseif questStatusLabel then SetTopBarText(questStatusLabel)
 			elseif activeBuyLabel then SetTopBarText(activeBuyLabel)
 			elseif isBoss and isBossAlive then SetTopBarText("Fight Boss " .. tostring(targetName))
 			elseif isEvent and eventOk then SetTopBarText(eventLabel or targetName)
