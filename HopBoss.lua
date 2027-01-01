@@ -502,13 +502,7 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 end
 
 -- Boat / Sleigh Sea Event System
-local boatState = {
-	lastBuyAt = 0,
-	lastSeatAt = 0,
-	avoidYaw = 0,
-	lastProgressAt = 0,
-	lastProgressPos = nil,
-}
+local boatState = { lastBuyAt = 0, lastSeatAt = 0, avoidYaw = 0 }
 
 local function FindTikiBoatDealer()
 	local npcs = workspace:FindFirstChild("NPCs")
@@ -517,9 +511,7 @@ local function FindTikiBoatDealer()
 			local n = string.lower(obj.Name)
 			if (n:find("boat", 1, true) or n:find("ship", 1, true)) and (obj:IsA("Model") or obj:IsA("BasePart")) then
 				local p = obj:GetPivot().Position
-				if (p - ISLAND_CENTERS[2].Pos).Magnitude < 1600 then
-					return p
-				end
+				if (p - ISLAND_CENTERS[2].Pos).Magnitude < 1600 then return p end
 			end
 		end
 	end
@@ -527,9 +519,7 @@ local function FindTikiBoatDealer()
 end
 
 local function FindActiveSleighBoat()
-	local boatsFolder = workspace:FindFirstChild("Boats")
-	local searchRoots = { boatsFolder, workspace }
-	for _, root in ipairs(searchRoots) do
+	for _, root in ipairs({ workspace:FindFirstChild("Boats"), workspace }) do
 		if root then
 			for _, obj in ipairs(root:GetChildren()) do
 				if obj:IsA("Model") then
@@ -555,8 +545,7 @@ local function BuySleighBoat()
 	if (now - boatState.lastBuyAt) < 3.0 then return end
 	boatState.lastBuyAt = now
 	InvokeCommF("BuyBoat", "Sleigh")
-	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-	local sleigh = remotes and remotes:FindFirstChild("ChristmasSleigh")
+	local sleigh = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("ChristmasSleigh")
 	if sleigh and sleigh:IsA("RemoteEvent") then pcall(function() sleigh:FireServer("Call") end) end
 	local commE = GetCommE()
 	if commE then pcall(function() commE:FireServer("BuyBoat", "Sleigh") end) end
@@ -576,18 +565,11 @@ local function ComputeObstacleAvoidDir(originPos, toTargetPos)
 	if boat then table.insert(filter, boat) end
 	params.FilterDescendantsInstances = filter
 
-	local checkAngles = {
-		{ dir = flatDir, weight = 1.0 },
-		{ dir = (flatDir + rightVec * 0.45).Unit, weight = 0.7 },
-		{ dir = (flatDir - rightVec * 0.45).Unit, weight = 0.7 },
-	}
+	local checkDirs = { flatDir, (flatDir + rightVec * 0.45).Unit, (flatDir - rightVec * 0.45).Unit }
 	local hitCenter, hitRight, hitLeft = false, false, false
-	for i, c in ipairs(checkAngles) do
-		local res = workspace:Raycast(originPos + Vector3.new(0, 4, 0), c.dir * 95, params)
-		if res then
-			if i == 1 then hitCenter = true
-			elseif i == 2 then hitRight = true
-			else hitLeft = true end
+	for i, d in ipairs(checkDirs) do
+		if workspace:Raycast(originPos + Vector3.new(0, 4, 0), d * 95, params) then
+			if i == 1 then hitCenter = true elseif i == 2 then hitRight = true else hitLeft = true end
 		end
 	end
 
@@ -601,17 +583,14 @@ local function ComputeObstacleAvoidDir(originPos, toTargetPos)
 	end
 
 	local cosA, sinA = math.cos(boatState.avoidYaw), math.sin(boatState.avoidYaw)
-	local steered = Vector3.new(flatDir.X * cosA - flatDir.Z * sinA, 0, flatDir.X * sinA + flatDir.Z * cosA).Unit
-	return steered
+	return Vector3.new(flatDir.X * cosA - flatDir.Z * sinA, 0, flatDir.X * sinA + flatDir.Z * cosA).Unit
 end
 
 local function StepBoatTravelToPos(targetPos, label, dt)
 	if not Config.UseBoatForSeaEvent or not targetPos then return false end
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return false end
-	local distToTarget = (hrp.Position - targetPos).Magnitude
-	if distToTarget <= 220 then return false end
-
+	if (hrp.Position - targetPos).Magnitude <= 220 then return false end
 	if TrySmartPortalTravel(targetPos, "Go to Tiki", dt) then return true end
 
 	local boat, seat = FindActiveSleighBoat()
@@ -622,7 +601,6 @@ local function StepBoatTravelToPos(targetPos, label, dt)
 			local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 			questStatusLabel = "Go to Tiki Boat Dealer"; SetTopBarStatus(questStatusLabel, 5)
 			SetNoClipCached()
-			hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 			local delta = dealerPos - hrp.Position
 			local nextPos = dDealer > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or dealerPos
 			hrp.CFrame = CFrame.lookAt(nextPos, dealerPos)
@@ -658,8 +636,7 @@ local function StepBoatTravelToPos(targetPos, label, dt)
 	local moveVec = Vector3.new(steerDir.X * speed, 0, steerDir.Z * speed)
 	seat.AssemblyLinearVelocity = moveVec
 	seat.Throttle = 1
-	local lookGoal = boatRoot.Position + Vector3.new(steerDir.X * 40, 0, steerDir.Z * 40)
-	boat:PivotTo(CFrame.lookAt(boatRoot.Position + moveVec * realDt, lookGoal))
+	boat:PivotTo(CFrame.lookAt(boatRoot.Position + moveVec * realDt, boatRoot.Position + Vector3.new(steerDir.X * 40, 0, steerDir.Z * 40)))
 	questStatusLabel = "Sleigh -> " .. tostring(label or "Sea Event"); SetTopBarStatus(questStatusLabel, 5)
 	return true
 end
@@ -685,14 +662,10 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 		return false
 	end
 	if bossName == "Cake Queen" then
-		if not bossAlive or not targetPos then
-			cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
-			return false
-		end
+		if not bossAlive or not targetPos then cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0; return false end
 		local distToBoss = (hrp.Position - targetPos).Magnitude
 		if distToBoss <= CAKE_QUEEN_SLEIGH_DIST or distToBoss <= CAKE_QUEEN_TWEEN_DIRECT_DIST then
-			cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
-			return false
+			cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0; return false
 		end
 		if cakeQueenSleighCalled and (now < cakeQueenCutsceneUntil or IsCutsceneActive()) then
 			questStatusLabel = "Cutscene " .. tostring(math.max(0, math.ceil(cakeQueenCutsceneUntil - now))) .. "s"
@@ -893,9 +866,7 @@ do
 	fallbackLbl.Text = "UI"; fallbackLbl.Visible = false; fallbackLbl.Parent = toggleBtn
 
 	task.delay(2, function()
-		if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
-			fallbackLbl.Visible = true
-		end
+		if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then fallbackLbl.Visible = true end
 	end)
 
 	local isWorkingState = false
@@ -932,20 +903,10 @@ local function IsFarmingActive()
 end
 
 local AttackConfig = {
-	Enabled = Config.FastAttack,
-	WeaponType = Config.WeaponType,
-	AutoEquipWhenFarming = Config.AutoEquipWhenFarming,
-	IsFarmingGetter = IsFarmingActive,
-	BurstInterval = Config.BurstInterval,
-	FruitInterval = Config.FruitInterval,
-	GunInterval = Config.GunInterval,
-	GunReloadWait = Config.GunReloadWait,
-	Range = Config.Range,
-	MaxHits = Config.MaxHits,
-	RescanRemotesEvery = Config.RescanInterval,
-	UseRenderStepped = false,
-	AutoMastery = false,
-	DebugGun = Config.DebugGun,
+	Enabled = Config.FastAttack, WeaponType = Config.WeaponType, AutoEquipWhenFarming = Config.AutoEquipWhenFarming,
+	IsFarmingGetter = IsFarmingActive, BurstInterval = Config.BurstInterval, FruitInterval = Config.FruitInterval,
+	GunInterval = Config.GunInterval, GunReloadWait = Config.GunReloadWait, Range = Config.Range, MaxHits = Config.MaxHits,
+	RescanRemotesEvery = Config.RescanInterval, UseRenderStepped = false, AutoMastery = false, DebugGun = Config.DebugGun,
 }
 
 local AttackEngine = {}
@@ -958,11 +919,7 @@ do
 
 	local function GetRootPart(model)
 		if not model then return nil end
-		return model:FindFirstChild("HumanoidRootPart")
-			or model:FindFirstChild("UpperTorso")
-			or model:FindFirstChild("Torso")
-			or model:FindFirstChild("Head")
-			or model.PrimaryPart
+		return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("Head") or model.PrimaryPart
 	end
 
 	function AttackEngine.ClassifyTool(tool)
@@ -984,8 +941,7 @@ do
 		if bp then
 			for _, item in ipairs(bp:GetChildren()) do
 				if item:IsA("Tool") and AttackEngine.ClassifyTool(item) == AttackConfig.WeaponType then
-					pcall(function() hum:EquipTool(item) end)
-					return item
+					pcall(function() hum:EquipTool(item) end); return item
 				end
 			end
 		end
@@ -1021,8 +977,7 @@ do
 		table.clear(registerAttackRemotes); table.clear(registerHitRemotes); table.clear(gunRemotes)
 		local net = ReplicatedStorage:FindFirstChild("Modules")
 		net = net and net:FindFirstChild("Net")
-		CollectRemotesFrom(net)
-		CollectRemotesFrom(ReplicatedStorage:FindFirstChild("Remotes"))
+		CollectRemotesFrom(net); CollectRemotesFrom(ReplicatedStorage:FindFirstChild("Remotes"))
 		if #registerAttackRemotes == 0 and #registerHitRemotes == 0 then CollectRemotesFrom(ReplicatedStorage) end
 	end
 
@@ -1033,8 +988,7 @@ do
 		local r2 = (AttackConfig.Range or 185) ^ 2
 		for _, mob in ipairs(enemies:GetChildren()) do
 			if mob:IsA("Model") then
-				local humM = mob:FindFirstChildOfClass("Humanoid")
-				local hrpM = GetRootPart(mob)
+				local humM, hrpM = mob:FindFirstChildOfClass("Humanoid"), GetRootPart(mob)
 				if humM and hrpM and humM.Health > 0 then
 					local d = hrpM.Position - originPos
 					if (d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= r2 then
@@ -1052,25 +1006,18 @@ do
 		local lc = FindLeftClickRemote(tool)
 		if lc then pcall(function() lc:FireServer(dir, hitSeq) end) end
 		pcall(function() tool:Activate() end)
-		for _, r in ipairs(registerAttackRemotes) do
-			if r and r.Parent then pcall(function() r:FireServer(0) end) end
-		end
+		for _, r in ipairs(registerAttackRemotes) do if r and r.Parent then pcall(function() r:FireServer(0) end) end end
 		if target and #parts > 0 then
 			local extra = {}
 			for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
-			for _, r in ipairs(registerHitRemotes) do
-				if r and r.Parent then pcall(function() r:FireServer(target, extra) end) end
-			end
+			for _, r in ipairs(registerHitRemotes) do if r and r.Parent then pcall(function() r:FireServer(target, extra) end) end end
 		end
 	end
 
 	function AttackEngine.AttackModel(targetModel, targetRoot, rangeOverride)
-		local char = LocalPlayer.Character
-		local hrp = GetRootPart(char)
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local char, hrp, hum = LocalPlayer.Character, GetRootPart(LocalPlayer.Character), LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if not char or not hrp or not hum or hum.Health <= 0 or not targetRoot or not targetRoot.Parent then return end
-		local r = rangeOverride or AttackConfig.Range or 185
-		if (targetRoot.Position - hrp.Position).Magnitude > r then return end
+		if (targetRoot.Position - hrp.Position).Magnitude > (rangeOverride or AttackConfig.Range or 185) then return end
 		hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(targetRoot.Position.X, hrp.Position.Y, targetRoot.Position.Z))
 		local tool = char:FindFirstChildOfClass("Tool") or AttackEngine.AutoEquip()
 		if not tool then return end
@@ -1086,9 +1033,7 @@ do
 
 	function AttackEngine.Step()
 		if not AttackConfig.Enabled then return end
-		local char = LocalPlayer.Character
-		local hrp = GetRootPart(char)
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local char, hrp, hum = LocalPlayer.Character, GetRootPart(LocalPlayer.Character), LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if not char or not hrp or not hum or hum.Health <= 0 then return end
 		local isFarming = AttackConfig.IsFarmingGetter and AttackConfig.IsFarmingGetter() or false
 		local tool = (isFarming and AttackConfig.AutoEquipWhenFarming) and AttackEngine.AutoEquip() or char:FindFirstChildOfClass("Tool")
@@ -1099,7 +1044,6 @@ do
 		local now = os.clock()
 		local target = parts[1]
 		local dir = (target.Position - hrp.Position).Magnitude > 0.001 and (target.Position - hrp.Position).Unit or hrp.CFrame.LookVector
-
 		AttackEngine.ScanRemotes(false)
 		if kind == "Fruit" then
 			if (now - lastFruitAt) < math.max(0.05, AttackConfig.FruitInterval or 0.06) then return end
@@ -1108,9 +1052,7 @@ do
 		if kind == "Gun" then
 			if now < gunReloadUntil or (now - lastGunAt) < math.max(0.10, AttackConfig.GunInterval or 0.12) then return end
 			lastGunAt = now
-			for _, r in ipairs(gunRemotes) do
-				if r and r.Parent then pcall(function() r:FireServer(target.Position, parts) end) end
-			end
+			for _, r in ipairs(gunRemotes) do if r and r.Parent then pcall(function() r:FireServer(target.Position, parts) end) end end
 			pcall(function() tool:Activate() end); return
 		end
 		if (now - lastAttackAt) < math.max(0.05, AttackConfig.BurstInterval or 0.06) then return end
@@ -1121,14 +1063,11 @@ do
 		AttackEngine.Stop(); AttackEngine.ScanRemotes(true)
 		connHeartbeat = RunService.Heartbeat:Connect(function() if AttackConfig.Enabled then pcall(AttackEngine.Step) end end)
 	end
-	function AttackEngine.Stop()
-		if connHeartbeat then connHeartbeat:Disconnect(); connHeartbeat = nil end
-	end
+	function AttackEngine.Stop() if connHeartbeat then connHeartbeat:Disconnect(); connHeartbeat = nil end end
 end
 
 local function SyncAttackEngineConfig()
-	AttackConfig.Enabled = Config.FastAttack == true
-	AttackConfig.WeaponType = Config.WeaponType
+	AttackConfig.Enabled = Config.FastAttack == true; AttackConfig.WeaponType = Config.WeaponType
 	AttackConfig.AutoEquipWhenFarming = Config.AutoEquipWhenFarming == true
 	AttackConfig.BurstInterval = Config.BurstInterval; AttackConfig.FruitInterval = Config.FruitInterval
 	AttackConfig.GunInterval = Config.GunInterval; AttackConfig.GunReloadWait = Config.GunReloadWait
@@ -1217,10 +1156,7 @@ local function DealerMatchesTarget(targetColor)
 		local tv = typeof(v)
 		if tv == "string" then table.insert(detected, v)
 		elseif tv == "table" then
-			for k, x in pairs(v) do
-				if typeof(k) == "string" then table.insert(detected, k) end
-				collect(x)
-			end
+			for k, x in pairs(v) do if typeof(k) == "string" then table.insert(detected, k) end; collect(x) end
 		end
 	end
 	for i = 1, res.n do collect(res[i]) end
@@ -1236,11 +1172,8 @@ local function LearnHakiColorViaCommE(colorName)
 	local okAny = false
 	if commE then
 		for _, p in ipairs({
-			{ "ColorChange", colorName },
-			{ "BuyHakiColor", colorName },
-			{ "ColorsDealer", colorName },
-			{ "AuraColor", colorName },
-			{ "HakiColor", colorName },
+			{ "ColorChange", colorName }, { "BuyHakiColor", colorName },
+			{ "ColorsDealer", colorName }, { "AuraColor", colorName }, { "HakiColor", colorName },
 		}) do
 			if pcall(function() commE:FireServer(table.unpack(p)) end) then okAny = true end
 		end
@@ -1330,16 +1263,13 @@ local function StepAutoBuyHakiColor(dt, forceOnce)
 	local matched, info = DealerMatchesTarget(colorName)
 	if not matched then
 		activeBuyLabel = "No " .. colorName .. (info and info ~= "" and (" (" .. tostring(info) .. ")") or "")
-		SetTopBarStatus(activeBuyLabel, 5)
-		return
+		SetTopBarStatus(activeBuyLabel, 5); return
 	end
 	if forceOnce or (now - lastBuyInvoke) >= 2.0 then
 		lastBuyInvoke = now
-		local okLearn = LearnHakiColorViaCommE(colorName)
-		if okLearn then
+		if LearnHakiColorViaCommE(colorName) then
 			boughtHakiSession[colorName] = true
-			activeBuyLabel = "Learned " .. colorName
-			SetTopBarStatus(activeBuyLabel, 5)
+			activeBuyLabel = "Learned " .. colorName; SetTopBarStatus(activeBuyLabel, 5)
 		end
 	end
 end
@@ -1423,13 +1353,10 @@ local function RefreshESP()
 	if Config.EspPlayers then
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= LocalPlayer and plr.Character then
-				local hrp = GetHRP(plr.Character)
-				local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+				local hrp, hum = GetHRP(plr.Character), plr.Character:FindFirstChildOfClass("Humanoid")
 				if hrp and hum and hum.Health > 0 then
-					local k = "P_" .. plr.UserId
-					seen[k] = true
-					local dist = math.floor((hrp.Position - myPos).Magnitude)
-					AttachBillboard(k, hrp, string.format("%s [%dm]", plr.Name, dist), Color3.fromRGB(255, 90, 90))
+					local k = "P_" .. plr.UserId; seen[k] = true
+					AttachBillboard(k, hrp, string.format("%s [%dm]", plr.Name, math.floor((hrp.Position - myPos).Magnitude)), Color3.fromRGB(255, 90, 90))
 				end
 			end
 		end
@@ -1439,10 +1366,8 @@ local function RefreshESP()
 		for _, b in ipairs(BossList) do
 			local hrp, alive = FindLiveBoss(b.Name)
 			if alive and hrp then
-				local k = "B_" .. b.Name
-				seen[k] = true
-				local dist = math.floor((hrp.Position - myPos).Magnitude)
-				AttachBillboard(k, hrp, string.format("%s [%dm]", b.Name, dist), Color3.fromRGB(250, 204, 21))
+				local k = "B_" .. b.Name; seen[k] = true
+				AttachBillboard(k, hrp, string.format("%s [%dm]", b.Name, math.floor((hrp.Position - myPos).Magnitude)), Color3.fromRGB(250, 204, 21))
 			end
 		end
 	end
@@ -1450,14 +1375,14 @@ local function RefreshESP()
 	if Config.EspMirageGear then
 		local isl = FindMirageIsland()
 		if isl then
-			local k = "M_Island"
-			seen[k] = true
-			local p = isl:GetPivot().Position
-			AttachBillboard(k, isl:FindFirstChildWhichIsA("BasePart", true), string.format("Mirage [%dm]", math.floor((p - myPos).Magnitude)), Color3.fromRGB(56, 189, 248))
+			local part = isl:FindFirstChildWhichIsA("BasePart", true)
+			if part then
+				local k = "M_Island"; seen[k] = true
+				AttachBillboard(k, part, string.format("Mirage [%dm]", math.floor((isl:GetPivot().Position - myPos).Magnitude)), Color3.fromRGB(56, 189, 248))
+			end
 			local gear = FindBlueGear(isl)
 			if gear then
-				local gk = "M_Gear"
-				seen[gk] = true
+				local gk = "M_Gear"; seen[gk] = true
 				AttachBillboard(gk, gear, string.format("Blue Gear [%dm]", math.floor((gear.Position - myPos).Magnitude)), Color3.fromRGB(34, 211, 238))
 			end
 		end
@@ -1582,13 +1507,11 @@ local function HopToServer(targetName, immediate)
 		local _, isAlive = FindLiveBoss(targetName)
 		if isAlive then SetTopBarStatus("Boss alive -> Fight " .. targetName, 5); return false end
 	end
-
 	SyncAutoLoadQueue()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
 	local myGen = hopGeneration
 	local useFresh = forceFreshNextHop; forceFreshNextHop = false
-
 	SetTopBarStatus("Finding " .. targetName .. "...", 5)
 	local deadline = os.clock() + Config.HopSearchTimeout
 	local attempt, jobId = 0, nil
@@ -1675,9 +1598,7 @@ local function HopEliteBrowser()
 		if ok and type(list) == "table" then
 			for id, info in pairs(list) do
 				if id ~= game.JobId and not tried[id] and type(info) == "table" and (info.Count or 12) < 11 then
-					tried[id] = true
-					pcall(function() browser:InvokeServer("teleport", id) end)
-					task.wait(8)
+					tried[id] = true; pcall(function() browser:InvokeServer("teleport", id) end); task.wait(8)
 				end
 				if not Config.AutoYamaHop then return end
 			end
@@ -1689,17 +1610,14 @@ local function RunAutoYamaLoop()
 	if yamaTaskRunning then return end
 	yamaTaskRunning = true
 	while Config.AutoYamaHop do
-		if HasItemFromRemote("Yama", false) then
-			questStatusLabel = "Yama owned"; SetTopBarStatus(questStatusLabel, 5)
-			SetToggleValue("AutoYamaHop", false); break
-		end
+		if HasItemFromRemote("Yama", false) then questStatusLabel = "Yama owned"; SetTopBarStatus(questStatusLabel, 5); SetToggleValue("AutoYamaHop", false); break end
 		local progress = tonumber(InvokeCommF("EliteHunter", "Progress")) or 0
 		if progress >= 30 then
 			while Config.AutoYamaHop and not HasItemFromRemote("Yama", false) do
 				local dt = RunService.Heartbeat:Wait()
 				if StepGlideToPos(YAMA_KATANA_POS, "Claiming Yama", dt, false) then
-					local katana = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("SealedKatana", true)
-					local click = katana and katana:FindFirstChildWhichIsA("ClickDetector", true)
+					local click = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("SealedKatana", true)
+					click = click and click:FindFirstChildWhichIsA("ClickDetector", true)
 					if click and fireclickdetector then pcall(fireclickdetector, click) end
 					task.wait(1)
 				end
@@ -1711,12 +1629,10 @@ local function RunAutoYamaLoop()
 				while Config.AutoYamaHop and model.Parent and hum.Health > 0 and root.Parent do
 					local dt = RunService.Heartbeat:Wait()
 					StepGlideToPos(root.Position + Vector3.new(0, 8, 0), "Fight " .. model.Name, dt, false)
-					EnableArmamentHaki()
-					AttackEngine.AttackModel(model, root, Config.Range)
+					EnableArmamentHaki(); AttackEngine.AttackModel(model, root, Config.Range)
 				end
 			else
-				questStatusLabel = "Elite " .. progress .. "/30 waiting"; SetTopBarStatus(questStatusLabel, 5)
-				task.wait(8)
+				questStatusLabel = "Elite " .. progress .. "/30 waiting"; SetTopBarStatus(questStatusLabel, 5); task.wait(8)
 				if Config.AutoYamaHop and not FindEliteModel() then HopEliteBrowser() end
 			end
 		end
@@ -1730,8 +1646,7 @@ local tushitaTaskRunning = false
 local function HoldHolyTorch()
 	local char, hum = select(1, GetCharState()), select(2, GetCharState())
 	if not char or not hum then return end
-	local bp = GetBackpack()
-	local torch = bp and bp:FindFirstChild("Holy Torch")
+	local torch = GetBackpack() and GetBackpack():FindFirstChild("Holy Torch")
 	if torch then pcall(function() hum:EquipTool(torch) end) end
 	return char:FindFirstChild("Holy Torch")
 end
@@ -1747,23 +1662,18 @@ local function HopToIndraTushita()
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
 				questStatusLabel = "Hopping for rip_indra"; SetTopBarStatus(questStatusLabel, 5)
-				pcall(function() browser:InvokeServer("teleport", s.jobid) end)
-				task.wait(8)
+				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(8)
 			end
 		end
 	end
-	questStatusLabel = "No server rip_indra True Form"; SetTopBarStatus(questStatusLabel, 5)
-	task.wait(30)
+	questStatusLabel = "No server rip_indra True Form"; SetTopBarStatus(questStatusLabel, 5); task.wait(30)
 end
 
 local function RunAutoTushitaLoop()
 	if tushitaTaskRunning then return end
 	tushitaTaskRunning = true
 	while Config.AutoTushitaHop do
-		if HasItemFromRemote("Tushita", false) then
-			questStatusLabel = "Tushita owned"; SetTopBarStatus(questStatusLabel, 5)
-			SetToggleValue("AutoTushitaHop", false); break
-		end
+		if HasItemFromRemote("Tushita", false) then questStatusLabel = "Tushita owned"; SetTopBarStatus(questStatusLabel, 5); SetToggleValue("AutoTushitaHop", false); break end
 		local progress = InvokeCommF("TushitaProgress")
 		if type(progress) ~= "table" then break end
 		local done = 0
@@ -1776,8 +1686,7 @@ local function RunAutoTushitaLoop()
 					while Config.AutoTushitaHop and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
 						local dt = RunService.Heartbeat:Wait()
 						StepGlideToPos(hrpBoss.Position + Vector3.new(0, 8, 0), "Fight Longma", dt, false)
-						EnableArmamentHaki()
-						AttackEngine.AttackModel(model, hrpBoss, Config.Range)
+						EnableArmamentHaki(); AttackEngine.AttackModel(model, hrpBoss, Config.Range)
 					end
 				end
 			end
@@ -1789,16 +1698,13 @@ local function RunAutoTushitaLoop()
 				if not (p2.Torches and p2.Torches[i]) then
 					HoldHolyTorch()
 					while Config.AutoTushitaHop and not StepGlideToPos(TUSHITA_TORCHES[i], "Torch " .. i .. "/5", RunService.Heartbeat:Wait(), false) do end
-					InvokeCommF("TushitaProgress", "Torch", i)
-					task.wait(0.5)
+					InvokeCommF("TushitaProgress", "Torch", i); task.wait(0.5)
 				end
 			end
 		elseif select(2, FindLiveBoss("rip_indra True Form")) then
 			while Config.AutoTushitaHop and not StepGlideToPos(TUSHITA_DOOR_POS, "Enter Holy Torch room", RunService.Heartbeat:Wait(), false) do end
 			task.wait(3)
-		else
-			HopToIndraTushita()
-		end
+		else HopToIndraTushita() end
 		task.wait(1)
 	end
 	tushitaTaskRunning = false
@@ -1843,12 +1749,17 @@ local function FetchFluentLibrary()
 		if okGet and type(raw) == "string" and #raw > 500 then
 			local okLoad, lib = pcall(function() return loadstring(raw)() end)
 			if okLoad and type(lib) == "table" and type(lib.CreateWindow) == "function" then
-				print("[tawxm] Fluent loaded from:", url)
-				return lib
+				print("[tawxm] Fluent loaded from:", url); return lib
 			end
 		end
 	end
 	return nil
+end
+
+local function SafeAddTab(win, title, icon)
+	local ok, tab = pcall(function() return win:AddTab({ Title = title, Icon = icon }) end)
+	if ok and tab then return tab end
+	return win:AddTab({ Title = title })
 end
 
 local Fluent = FetchFluentLibrary()
@@ -1858,20 +1769,20 @@ else
 	FluentLib = Fluent
 	local okWin, win = pcall(function()
 		return Fluent:CreateWindow({
-			Title = "tawxm", SubTitle = "by NgThanhTam", TabWidth = 120,
-			Size = UDim2.fromOffset(475, 325), Acrylic = false, Theme = "Dark",
+			Title = "tawxm", SubTitle = "by NgThanhTam", TabWidth = 125,
+			Size = UDim2.fromOffset(520, 365), Acrylic = false, Theme = "Dark",
 			MinimizeKey = Enum.KeyCode.LeftControl,
 		})
 	end)
 	if okWin and win then
 		FluentWindow = win
 		local Tabs = {
-			Status = win:AddTab({ Title = "Server Status", Icon = "activity" }),
-			Hop = win:AddTab({ Title = "Auto Hop", Icon = "compass" }),
-			ManualHop = win:AddTab({ Title = "Manual Hop", Icon = "search" }),
-			Farm = win:AddTab({ Title = "Farm", Icon = "swords" }),
-			ESP = win:AddTab({ Title = "ESP", Icon = "eye" }),
-			Setting = win:AddTab({ Title = "Setting", Icon = "settings" }),
+			Status = SafeAddTab(win, "Server Status", "activity"),
+			Hop = SafeAddTab(win, "Auto Hop", "compass"),
+			ManualHop = SafeAddTab(win, "Manual Hop", "search"),
+			Farm = SafeAddTab(win, "Farm", "swords"),
+			ESP = SafeAddTab(win, "ESP", "eye"),
+			Setting = SafeAddTab(win, "Setting", "settings"),
 		}
 
 		local MoonPara = Tabs.Status:AddParagraph({ Title = "Moon", Content = "0%" })
@@ -1908,26 +1819,18 @@ else
 			Callback = function(v)
 				Config.HopTarget = v
 				lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
-				checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0
-				SaveConfig()
+				checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0; SaveConfig()
 			end,
 		})
 		UI_Toggles.AutoHop = Tabs.Hop:AddToggle("AutoHop", {
 			Title = "Auto Hop", Default = Config.AutoHop,
 			Callback = function(v)
-				Config.AutoHop = (v == true)
-				checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
+				Config.AutoHop = (v == true); checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
 				SetTopBarWorking(Config.AutoHop or hopInFlight); SaveConfig()
 				if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
 			end,
 		})
-		Tabs.Hop:AddButton({
-			Title = "Hop Now",
-			Callback = function()
-				SetTopBarStatus("Finding " .. tostring(Config.HopTarget) .. "...", 5)
-				task.spawn(function() HopToServer(Config.HopTarget, true) end)
-			end,
-		})
+		Tabs.Hop:AddButton({ Title = "Hop Now", Callback = function() SetTopBarStatus("Finding " .. tostring(Config.HopTarget) .. "...", 5); task.spawn(function() HopToServer(Config.HopTarget, true) end) end })
 
 		-- Manual Hop Tab
 		local manualServerMap, selectedManualLabel, ServerDropdown = {}, nil, nil
@@ -1941,11 +1844,8 @@ else
 				local label = string.format("#%d | %s/%d | %s", i, tostring(entry.players or "?"), entry.maxPlayers or 12, string.sub(entry.jobId, 1, 8))
 				manualServerMap[label] = entry; table.insert(labels, label)
 			end
-			if #labels == 0 then
-				labels = { "No server " .. tName }; selectedManualLabel = nil; SetTopBarStatus("No server " .. tName, 5)
-			else
-				selectedManualLabel = labels[1]; SetTopBarStatus("Found " .. tostring(#entries) .. " servers", 5)
-			end
+			if #labels == 0 then labels = { "No server " .. tName }; selectedManualLabel = nil; SetTopBarStatus("No server " .. tName, 5)
+			else selectedManualLabel = labels[1]; SetTopBarStatus("Found " .. tostring(#entries) .. " servers", 5) end
 			if ServerDropdown then
 				if ServerDropdown.SetValues then pcall(function() ServerDropdown:SetValues(labels) end) end
 				if ServerDropdown.SetValue and selectedManualLabel then pcall(function() ServerDropdown:SetValue(selectedManualLabel) end) end
@@ -1983,8 +1883,7 @@ else
 			Title = "Auto Pull Lever", Default = Config.AutoPullLever,
 			Callback = function(v)
 				Config.AutoPullLever = (v == true)
-				leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false
-				SaveConfig()
+				leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false; SaveConfig()
 			end,
 		})
 
@@ -1998,23 +1897,25 @@ else
 		SecHaki:AddButton({ Title = "Fly Barista & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
 
 		-- ESP Tab
-		UI_Toggles.EspPlayers = Tabs.ESP:AddToggle("EspPlayers", { Title = "Player ESP", Default = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); SaveConfig(); RefreshESP() end })
-		UI_Toggles.EspBosses = Tabs.ESP:AddToggle("EspBosses", { Title = "Boss ESP", Default = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); SaveConfig(); RefreshESP() end })
-		UI_Toggles.EspMirageGear = Tabs.ESP:AddToggle("EspMirageGear", { Title = "Mirage & Gear ESP", Default = Config.EspMirageGear, Callback = function(v) Config.EspMirageGear = (v == true); SaveConfig(); RefreshESP() end })
-		Tabs.ESP:AddButton({ Title = "Refresh ESP", Callback = function() RefreshESP() end })
+		local SecEsp = Tabs.ESP:AddSection("ESP")
+		UI_Toggles.EspPlayers = SecEsp:AddToggle("EspPlayers", { Title = "Player ESP", Default = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); SaveConfig(); RefreshESP() end })
+		UI_Toggles.EspBosses = SecEsp:AddToggle("EspBosses", { Title = "Boss ESP", Default = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); SaveConfig(); RefreshESP() end })
+		UI_Toggles.EspMirageGear = SecEsp:AddToggle("EspMirageGear", { Title = "Mirage & Gear ESP", Default = Config.EspMirageGear, Callback = function(v) Config.EspMirageGear = (v == true); SaveConfig(); RefreshESP() end })
+		SecEsp:AddButton({ Title = "Refresh ESP", Callback = function() RefreshESP() end })
 
 		-- Setting Tab
-		UI_Toggles.AutoLoadScript = Tabs.Setting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
-		Tabs.Setting:AddInput("ScriptUrl", { Title = "Script URL", Default = Config.ScriptUrl, Placeholder = "https://...", Finished = true, Callback = function(v) Config.ScriptUrl = tostring(v or ""); SaveConfig(); SyncAutoLoadQueue() end })
-		UI_Toggles.UseIslandPortals = Tabs.Setting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end })
-		UI_Toggles.UseBoatForSeaEvent = Tabs.Setting:AddToggle("UseBoatForSeaEvent", { Title = "Use boat when tween to sea event island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); SaveConfig() end })
-		UI_Toggles.FastAttack = Tabs.Setting:AddToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
-		UI_Toggles.AutoEquipWhenFarming = Tabs.Setting:AddToggle("AutoEquipWhenFarming", { Title = "Auto Equip When Farming", Default = Config.AutoEquipWhenFarming, Callback = function(v) Config.AutoEquipWhenFarming = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
-		UI_Toggles.DoubleDamage = Tabs.Setting:AddToggle("DoubleDamage", { Title = "Double Damage Melee+Fruit", Default = Config.DoubleDamage, Callback = function(v) Config.DoubleDamage = (v == true); SaveConfig() end })
-		Tabs.Setting:AddDropdown("WeaponType", { Title = "Weapon", Values = { "Melee", "Sword", "Gun", "Fruit" }, Multi = false, Default = Config.WeaponType, Callback = function(v) Config.WeaponType = v; SaveConfig(); SyncAttackEngineConfig() end })
-		Tabs.Setting:AddSlider("GlideSpeed", { Title = "Glide Speed", Min = 60, Max = 250, Default = Config.GlideSpeed, Rounding = 0, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed; SaveConfig() end })
-		Tabs.Setting:AddSlider("Range", { Title = "Attack Range", Min = 50, Max = 260, Default = Config.Range, Rounding = 0, Callback = function(v) Config.Range = tonumber(v) or Config.Range; SaveConfig(); SyncAttackEngineConfig() end })
-		Tabs.Setting:AddButton({ Title = "Scan Attack Remotes", Callback = function() AttackEngine.ScanRemotes(true); SetTopBarStatus("Rescanned Net/Remotes", 5) end })
+		local SecSetting = Tabs.Setting:AddSection("Travel & Combat")
+		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
+		SecSetting:AddInput("ScriptUrl", { Title = "Script URL", Default = Config.ScriptUrl, Placeholder = "https://...", Finished = true, Callback = function(v) Config.ScriptUrl = tostring(v or ""); SaveConfig(); SyncAutoLoadQueue() end })
+		UI_Toggles.UseIslandPortals = SecSetting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end })
+		UI_Toggles.UseBoatForSeaEvent = SecSetting:AddToggle("UseBoatForSeaEvent", { Title = "Use boat when tween to sea event island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); SaveConfig() end })
+		UI_Toggles.FastAttack = SecSetting:AddToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
+		UI_Toggles.AutoEquipWhenFarming = SecSetting:AddToggle("AutoEquipWhenFarming", { Title = "Auto Equip When Farming", Default = Config.AutoEquipWhenFarming, Callback = function(v) Config.AutoEquipWhenFarming = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
+		UI_Toggles.DoubleDamage = SecSetting:AddToggle("DoubleDamage", { Title = "Double Damage Melee+Fruit", Default = Config.DoubleDamage, Callback = function(v) Config.DoubleDamage = (v == true); SaveConfig() end })
+		SecSetting:AddDropdown("WeaponType", { Title = "Weapon", Values = { "Melee", "Sword", "Gun", "Fruit" }, Multi = false, Default = Config.WeaponType, Callback = function(v) Config.WeaponType = v; SaveConfig(); SyncAttackEngineConfig() end })
+		SecSetting:AddSlider("GlideSpeed", { Title = "Glide Speed", Min = 60, Max = 250, Default = Config.GlideSpeed, Rounding = 0, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed; SaveConfig() end })
+		SecSetting:AddSlider("Range", { Title = "Attack Range", Min = 50, Max = 260, Default = Config.Range, Rounding = 0, Callback = function(v) Config.Range = tonumber(v) or Config.Range; SaveConfig(); SyncAttackEngineConfig() end })
+		SecSetting:AddButton({ Title = "Scan Attack Remotes", Callback = function() AttackEngine.ScanRemotes(true); SetTopBarStatus("Rescanned Net/Remotes", 5) end })
 
 		pcall(function() win:SelectTab(1) end)
 		print("[tawxm] Step 6: Fluent Ready")
