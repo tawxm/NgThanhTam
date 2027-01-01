@@ -6,7 +6,6 @@ local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
@@ -25,11 +24,31 @@ local CAKE_QUEEN_SLEIGH_DIST = 260
 local CAKE_QUEEN_SPAWN_DELAY = 30
 local CAKE_QUEEN_CUTSCENE_WAIT = 8
 local HYDRA_PORTAL_POS = Vector3.new(5714.06, 19.27, 255.34)
-local WATERFALL_PORTAL_POS = Vector3.new(-5092.0, 314.5, -3155.0)
 local YAMA_SHRINE_POS = Vector3.new(7527.0, 338.0, -2865.0)
 local CURSED_SHIP_ENTER_POS = Vector3.new(-6501.80, 85.01, -123.81)
 local CURSED_SHIP_EXIT_POS = Vector3.new(921.78, 125.54, 32843.11)
 local BLUE_GEAR_MESH_ID = "10153114969"
+
+local PortalGates = {
+	SeaCastleToHydra   = Vector3.new(-5027.0, 317.0, -3206.7),
+	HydraToSeaCastle   = Vector3.new(5650.9, 1015.7, -350.4),
+	SeaCastleToMansion = Vector3.new(-5060.4, 317.0, -3193.2),
+	MansionToSeaCastle = Vector3.new(-12463.6, 376.8, -7566.1),
+	SeaCastleToTiki    = Vector3.new(-5096.1, 317.0, -3179.0),
+	TikiToSeaCastle    = Vector3.new(-16798.4, 60.4, 290.1),
+}
+
+local ZoneAnchors = {
+	SeaCastle     = Vector3.new(-5060.4, 317.0, -3193.2),
+	Hydra         = Vector3.new(5650.9, 1015.7, -350.4),
+	GreatTree     = Vector3.new(2800.0, 450.0, -6800.0),
+	PortTown      = Vector3.new(-290.0, 45.0, 5500.0),
+	Mansion       = Vector3.new(-12463.6, 376.8, -7566.1),
+	Tiki          = Vector3.new(-16798.4, 60.4, 290.1),
+	HauntedCastle = Vector3.new(-9500.0, 145.0, 6060.0),
+	YamaShrine    = Vector3.new(7527.0, 338.0, -2865.0),
+	CakeLand      = Vector3.new(-2134.81, 70.46, -12400.38),
+}
 
 local ELITE_SPAWN_POINTS = {
 	Vector3.new(-5540.0, 314.0, -2960.0),
@@ -55,7 +74,7 @@ local Config = {
 	FastAttack = true,
 	DoubleDamage = false,
 	WeaponType = "Melee",
-	HoverHeight = 14,
+	HoverHeight = 6,
 	GlideSpeed = 170,
 	Range = 220,
 	MaxHits = 24,
@@ -224,6 +243,7 @@ local cakeDomainEntered, cakeDomainCooldownUntil = false, 0
 local cakeQueenSleighCalled, cakeQueenCutsceneUntil = false, 0
 local hopStatusOverride, hopStatusUntil = nil, 0
 local tushitaPortalEntered, lastYamaPromptAt = false, 0
+local lastGateFireAt = 0
 
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
@@ -372,8 +392,7 @@ local function TeleportDirectToPos(pos, lookAtPos)
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp or not pos then return false end
 	SetNoClipCached()
-	hrp.AssemblyLinearVelocity = Vector3.zero
-	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 	hrp.CFrame = lookAtPos and CFrame.lookAt(pos, lookAtPos) or CFrame.new(pos)
 	return true
 end
@@ -427,6 +446,54 @@ end
 local function IsInsideCursedShip()
 	local _, _, hrp = GetCharState()
 	return hrp and hrp.Position.Z > 25000
+end
+
+local function DetectCurrentZone(pos)
+	local bestZone, bestDist = "SeaCastle", math.huge
+	for zone, anchor in pairs(ZoneAnchors) do
+		local d = (pos - anchor).Magnitude
+		if d < bestDist then bestDist = d; bestZone = zone end
+	end
+	if (pos - CAKE_PRINCE_DOUGH_POS).Magnitude < 2200 then return "CakeLand" end
+	if (pos - YAMA_SHRINE_POS).Magnitude < 1800 then return "Hydra" end
+	return bestZone
+end
+
+local function InferDestinationZone(targetPos, hint)
+	local h = string.lower(tostring(hint or ""))
+	if h:find("cake", 1, true) or h:find("dough", 1, true) or h:find("sleigh", 1, true) then return "CakeLand" end
+	if h:find("port", 1, true) or h:find("great tree", 1, true) or h:find("hydra", 1, true) or h:find("yama", 1, true) or h:find("tushita", 1, true) then return "Hydra" end
+	if h:find("tiki", 1, true) or h:find("haunted", 1, true) then return "Tiki" end
+	if h:find("mansion", 1, true) then return "Mansion" end
+	return DetectCurrentZone(targetPos)
+end
+
+local function GetReturnGateToSeaCastle(zone)
+	if zone == "Hydra" or zone == "GreatTree" or zone == "PortTown" then return PortalGates.HydraToSeaCastle, "Gate Hydra -> SeaCastle"
+	elseif zone == "Mansion" then return PortalGates.MansionToSeaCastle, "Gate Mansion -> SeaCastle"
+	elseif zone == "Tiki" or zone == "HauntedCastle" then return PortalGates.TikiToSeaCastle, "Gate Tiki -> SeaCastle" end
+	return nil, nil
+end
+
+local function GetOutboundGateFromSeaCastle(destZone)
+	if destZone == "Hydra" or destZone == "GreatTree" or destZone == "PortTown" then return PortalGates.SeaCastleToHydra, "Gate SeaCastle -> Hydra"
+	elseif destZone == "Mansion" then return PortalGates.SeaCastleToMansion, "Gate SeaCastle -> Mansion"
+	elseif destZone == "Tiki" or destZone == "HauntedCastle" then return PortalGates.SeaCastleToTiki, "Gate SeaCastle -> Tiki" end
+	return nil, nil
+end
+
+local function TryTriggerPortalPrompt(gatePos)
+	local now = os.clock()
+	if (now - lastGateFireAt) < 2.2 then return end
+	lastGateFireAt = now
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("BasePart") and (d.Position - gatePos).Magnitude <= 45 then
+			for _, child in ipairs(d:GetDescendants()) do
+				if child:IsA("ProximityPrompt") and typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, child)
+				elseif child:IsA("ClickDetector") and typeof(fireclickdetector) == "function" then pcall(fireclickdetector, child) end
+			end
+		end
+	end
 end
 
 local function GetMoonState()
@@ -691,14 +758,17 @@ local function ScanRemotesOnce()
 	lastRemoteScan = now
 	local net = ReplicatedStorage:FindFirstChild("Modules")
 	net = net and net:FindFirstChild("Net")
-	if net then
-		for _, obj in ipairs(net:GetChildren()) do
-			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
-				local n = string.lower(obj.Name)
-				if obj:IsA("RemoteEvent") and n:find("registerattack", 1, true) then remAttack = obj
-				elseif obj:IsA("RemoteEvent") and n:find("registerhit", 1, true) then remHit = obj
-				elseif obj:IsA("RemoteEvent") and n:find("shootgun", 1, true) then remShootGun = obj
-				elseif n:find("validator2", 1, true) then remVal2 = obj end
+	local scanRoots = net and { net, ReplicatedStorage:FindFirstChild("Remotes") } or { ReplicatedStorage:FindFirstChild("Remotes") }
+	for _, root in ipairs(scanRoots) do
+		if root then
+			for _, obj in ipairs(root:GetDescendants()) do
+				if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+					local n = string.lower(obj.Name)
+					if obj:IsA("RemoteEvent") and n:find("registerattack", 1, true) then remAttack = obj
+					elseif obj:IsA("RemoteEvent") and n:find("registerhit", 1, true) then remHit = obj
+					elseif obj:IsA("RemoteEvent") and n:find("shootgun", 1, true) then remShootGun = obj
+					elseif n:find("validator2", 1, true) then remVal2 = obj end
+				end
 			end
 		end
 	end
@@ -837,6 +907,42 @@ local function StepApproachExactPos(pos, label, dt)
 	return false
 end
 
+local function RouteViaPortalIfFaster(targetPos, label, dt, hint)
+	local _, _, hrp = GetCharState()
+	if not hrp or not targetPos then return false end
+	local destZone = InferDestinationZone(targetPos, hint)
+	if destZone == "CakeLand" then
+		local distCake = (hrp.Position - CAKE_PRINCE_DOUGH_POS).Magnitude
+		if distCake > 260 and (hrp.Position - targetPos).Magnitude > 260 then
+			if StepGlideToPos(CAKE_PRINCE_DOUGH_POS, "Sleigh/Domain -> CakeLand", dt) then
+				local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+				local sleigh = remotes and remotes:FindFirstChild("ChristmasSleigh")
+				if sleigh and sleigh:IsA("RemoteEvent") then pcall(function() sleigh:FireServer("Call") end) end
+			end
+			return true
+		end
+		return false
+	end
+	local curZone = DetectCurrentZone(hrp.Position)
+	local directDist = (hrp.Position - targetPos).Magnitude
+	if directDist < 1600 then return false end
+	if curZone ~= "SeaCastle" and curZone ~= destZone then
+		local retGate, retLabel = GetReturnGateToSeaCastle(curZone)
+		if retGate and (hrp.Position - retGate).Magnitude < directDist * 0.85 then
+			if StepGlideToPos(retGate, retLabel, dt) then TryTriggerPortalPrompt(retGate) end
+			return true
+		end
+	end
+	if curZone == "SeaCastle" then
+		local outGate, outLabel = GetOutboundGateFromSeaCastle(destZone)
+		if outGate and (hrp.Position - outGate).Magnitude < directDist * 0.85 then
+			if StepGlideToPos(outGate, outLabel, dt) then TryTriggerPortalPrompt(outGate) end
+			return true
+		end
+	end
+	return false
+end
+
 local function StepExitCursedShipIfNeeded(dt)
 	if not IsInsideCursedShip() then return false end
 	return not StepGlideToPos(CURSED_SHIP_EXIT_POS, "Exit Cursed Ship", dt)
@@ -860,9 +966,12 @@ local function StepFollowTarget(targetPart, label, dt, model)
 		if EnterCakeDomainIfNeeded("Cake Queen", targetPart.Position, true) then return end
 	elseif lowerBoss:find("cursed captain", 1, true) and not IsInsideCursedShip() then
 		StepApproachExactPos(CURSED_SHIP_ENTER_POS, "Enter Cursed Ship", dt); return
+	elseif RouteViaPortalIfFaster(targetPart.Position, activeFightLabel, dt, cleanBoss) then
+		return
 	end
 
-	local targetPos = targetPart.Position + Vector3.new(0, Config.HoverHeight, 0)
+	local hoverY = math.clamp(Config.HoverHeight, 3, 14)
+	local targetPos = targetPart.Position + Vector3.new(0, hoverY, 0)
 	local delta = targetPos - hrp.Position
 	local dist = delta.Magnitude
 	local maxStep = Config.GlideSpeed * realDt
@@ -1069,16 +1178,14 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
 	if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Hop error") end
 end)
 
-local lastAtk, lastFruit, lastGun, lastVal2, lastClickFallback = 0, 0, 0, 0, 0
+local lastAtk, lastFruit, lastGun, lastVal2 = 0, 0, 0, 0
 
 local function CollectNearbyEnemies(hrp)
 	local models, parts = {}, {}
 	local hp = hrp.Position
 	if IsModelAlive(activeCombatPart) then
 		local m = activeCombatModel or activeCombatPart:FindFirstAncestorOfClass("Model")
-		if m then
-			table.insert(models, m); table.insert(parts, activeCombatPart)
-		end
+		if m then table.insert(models, m); table.insert(parts, activeCombatPart) end
 	end
 	local enemies = workspace:FindFirstChild("Enemies")
 	if enemies then
@@ -1099,35 +1206,32 @@ local function CollectNearbyEnemies(hrp)
 	return models, parts
 end
 
-local function FireToolFallback(tool, now)
-	if not IsAlive(tool) or not tool:IsA("Tool") then return end
-	if (now - lastClickFallback) < 0.14 then return end
-	lastClickFallback = now
-	pcall(function() tool:Activate() end)
-	if VirtualInputManager then
-		pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
-		end)
+local function FireRegisterAttack(dtVal, target, models, parts)
+	ScanRemotesOnce()
+	if IsAlive(remAttack) then
+		pcall(function() remAttack:FireServer(dtVal) end)
+	end
+	if IsAlive(remHit) and target then
+		local extra = {}
+		for i = 2, #parts do
+			local m, p = models[i], parts[i]
+			if m and p then table.insert(extra, { m, p }) end
+		end
+		pcall(function() remHit:FireServer(target, extra) end)
 	end
 end
 
 local function FireMeleeRemoteM1(tool, target, models, parts, now)
 	if not IsAlive(tool) or (now - lastAtk) < Config.BurstInterval then return end
-	lastAtk = now; ScanRemotesOnce()
-	if IsAlive(remAttack) then pcall(function() remAttack:FireServer(Config.BurstInterval) end) end
-	if IsAlive(remHit) and target then
-		local extra = {}
-		for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
-		pcall(function() remHit:FireServer(target, extra) end)
-	end
-	FireToolFallback(tool, now)
+	lastAtk = now
+	FireRegisterAttack(Config.BurstInterval, target, models, parts)
+	pcall(function() tool:Activate() end)
 end
 
 local function FireFruitRemoteM1(tool, hrp, target, models, parts, now)
 	if (now - lastFruit) < Config.FruitInterval then return end
 	local lc = FindLeftClickRemote(tool)
-	lastFruit = now; ScanRemotesOnce()
+	lastFruit = now
 	if IsAlive(lc) then
 		local dir = target and ((target.Position - hrp.Position).Magnitude > 0.001 and (target.Position - hrp.Position).Unit or hrp.CFrame.LookVector) or hrp.CFrame.LookVector
 		pcall(function()
@@ -1135,13 +1239,8 @@ local function FireFruitRemoteM1(tool, hrp, target, models, parts, now)
 			else lc:FireServer(dir, 1) end
 		end)
 	end
-	if IsAlive(remAttack) then pcall(function() remAttack:FireServer(Config.FruitInterval) end) end
-	if IsAlive(remHit) and target then
-		local extra = {}
-		for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
-		pcall(function() remHit:FireServer(target, extra) end)
-	end
-	FireToolFallback(tool, now)
+	FireRegisterAttack(Config.FruitInterval, target, models, parts)
+	pcall(function() tool:Activate() end)
 end
 
 local function FireGunRemoteFast(tool, target, parts, now)
@@ -1161,7 +1260,7 @@ local function FireGunRemoteFast(tool, target, parts, now)
 			elseif remVal2:IsA("RemoteFunction") then remVal2:InvokeServer(tool, target.Position, token) end
 		end)
 	end
-	FireToolFallback(tool, now)
+	pcall(function() tool:Activate() end)
 end
 
 local function AttackStep()
@@ -1176,13 +1275,15 @@ local function AttackStep()
 		local melee, fruit = FindTool("Melee"), FindTool("Fruit")
 		if melee then EquipSpecificTool(melee) end
 		if fruit then StageFruitEquipped(fruit) end
-		if melee then FireMeleeRemoteM1(melee, target, models, parts, now) end
-		if fruit then FireFruitRemoteM1(fruit, hrp, target, models, parts, now) end
+		if Config.FastAttack then
+			if melee then FireMeleeRemoteM1(melee, target, models, parts, now) end
+			if fruit then FireFruitRemoteM1(fruit, hrp, target, models, parts, now) end
+		end
 		return
 	end
 
 	local tool = EnsureWeaponEquipped()
-	if not IsAlive(tool) then return end
+	if not Config.FastAttack or not IsAlive(tool) then return end
 	local kind = ClassifyTool(tool) or Config.WeaponType
 	if kind == "Fruit" then FireFruitRemoteM1(tool, hrp, target, models, parts, now)
 	elseif kind == "Gun" then FireGunRemoteFast(tool, target, parts, now)
@@ -1228,11 +1329,8 @@ local function CanRunAutoPirate()
 end
 
 local ELITE_NAMES = { "Diablo", "Deandre", "Urban" }
-local lastEliteCheckAt = 0
-local lastEliteQuestClaimAt = 0
-local cachedEliteProgress = 0
-local cachedEliteQuestText = ""
-local cachedEliteTargetName = nil
+local lastEliteCheckAt, lastEliteQuestClaimAt = 0, 0
+local cachedEliteProgress, cachedEliteQuestText, cachedEliteTargetName = 0, "", nil
 local eliteSpawnCursor = 1
 
 local function ParseEliteNameFromQuest(questText)
@@ -1250,18 +1348,15 @@ local function RefreshEliteState(force)
 		return cachedEliteProgress, cachedEliteTargetName, cachedEliteQuestText
 	end
 	lastEliteCheckAt = now
-
 	local commF = GetCommF()
 	if commF then
 		local okP, pRes = pcall(function() return commF:InvokeServer("EliteHunter", "Progress") end)
 		if okP and tonumber(pRes) then cachedEliteProgress = tonumber(pRes) end
-
 		local okQ, qRes = pcall(function() return commF:InvokeServer("EliteHunter") end)
 		if okQ and qRes ~= nil then
 			cachedEliteQuestText = tostring(qRes)
 			local parsed = ParseEliteNameFromQuest(cachedEliteQuestText)
-			if parsed then
-				cachedEliteTargetName = parsed
+			if parsed then cachedEliteTargetName = parsed
 			elseif cachedEliteQuestText == "" or string.lower(cachedEliteQuestText):find("no", 1, true) then
 				if (now - lastEliteQuestClaimAt) >= 4 then
 					lastEliteQuestClaimAt = now
@@ -1276,7 +1371,6 @@ end
 local function FindLiveElite(wantedName)
 	local searchRoots = { workspace:FindFirstChild("Enemies"), ReplicatedStorage }
 	local wantedLower = wantedName and string.lower(tostring(wantedName)) or nil
-
 	for _, root in ipairs(searchRoots) do
 		if root and wantedLower and wantedLower ~= "" then
 			for _, obj in ipairs(root:GetChildren()) do
@@ -1287,7 +1381,6 @@ local function FindLiveElite(wantedName)
 			end
 		end
 	end
-
 	for _, root in ipairs(searchRoots) do
 		if root then
 			for _, obj in ipairs(root:GetChildren()) do
@@ -1303,25 +1396,10 @@ local function FindLiveElite(wantedName)
 			end
 		end
 	end
-
-	-- Fallback khi đứng xa và boss chưa stream vào Enemies/ReplicatedStorage
-	local enemies = workspace:FindFirstChild("Enemies")
-	if enemies then
-		for _, obj in ipairs(enemies:GetChildren()) do
-			if obj:IsA("Model") then
-				local n = string.lower(obj.Name)
-				if n:find("elite", 1, true) or n:find("hunter", 1, true) then
-					local hum, hrp = obj:FindFirstChildOfClass("Humanoid"), GetHRP(obj)
-					if hum and hrp and hum.Health > 0 then return hrp, obj.Name, enemies, obj end
-				end
-			end
-		end
-	end
-
 	return nil, nil, nil, nil
 end
 
-local function GetNextEliteSpawnPoint(dt)
+local function GetNextEliteSpawnPoint()
 	local _, _, hrp = GetCharState()
 	local pos = ELITE_SPAWN_POINTS[eliteSpawnCursor] or CASTLE_POS
 	if hrp and (hrp.Position - pos).Magnitude < 35 then
@@ -1392,10 +1470,10 @@ local function StepAutoYamaHop(dt)
 	local progress, eliteTargetName = RefreshEliteState(false)
 	if progress >= 30 then
 		questStatusLabel = "Pull Yama (" .. tostring(progress) .. "/30)"
+		if RouteViaPortalIfFaster(YAMA_SHRINE_POS, questStatusLabel, dt, "YamaShrine") then return end
 		if StepGlideToPos(YAMA_SHRINE_POS, questStatusLabel, dt) then TryPullYamaShrine() end
 		return
 	end
-
 	local elitePart, eliteName, sourceRoot, eliteModel = FindLiveElite(eliteTargetName)
 	if elitePart then
 		EnsureWeaponEquipped()
@@ -1406,12 +1484,9 @@ local function StepAutoYamaHop(dt)
 		end
 		return
 	end
-
-	-- Đứng xa / chưa spawn: bay qua các điểm spawn quanh Castle để kích hoạt model
-	local scanPos = GetNextEliteSpawnPoint(dt)
+	local scanPos = GetNextEliteSpawnPoint()
 	local label = eliteTargetName and ("Scan " .. eliteTargetName .. " (" .. tostring(progress) .. "/30)") or ("Scan Elite (" .. tostring(progress) .. "/30)")
 	StepGlideToPos(scanPos, label, dt)
-
 	if Config.AutoHop and not hopInFlight and not hopAttemptedThisServer and os.clock() >= noServerRetryAt and (os.clock() - lastHopTry) >= Config.HopDelay then
 		lastHopTry = os.clock()
 		task.spawn(function() HopToServer(eliteTargetName or "Elite", false) end)
@@ -1428,6 +1503,7 @@ local function StepAutoTushitaHop(dt)
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return end
 	if FindToolAnywhere("Torch") == nil and not tushitaPortalEntered then
+		if RouteViaPortalIfFaster(HYDRA_PORTAL_POS, "Enter Tushita Portal", dt, "Tushita") then return end
 		if StepApproachExactPos(HYDRA_PORTAL_POS, "Enter Tushita Portal", dt) then tushitaPortalEntered = true end
 		return
 	end
