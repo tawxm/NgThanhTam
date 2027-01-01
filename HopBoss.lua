@@ -28,6 +28,15 @@ local CURSED_SHIP_ENTER_POS = Vector3.new(-6501.80, 85.01, -123.81)
 local CURSED_SHIP_EXIT_POS = Vector3.new(921.78, 125.54, 32843.11)
 local BLUE_GEAR_MESH_ID = "10153114969"
 
+local CONG = {
+	SeaToHydra   = Vector3.new(-5027.0, 317.0, -3206.7),
+	HydraToSea   = Vector3.new(5650.9, 1015.7, -350.4),
+	SeaToMansion = Vector3.new(-5060.4, 317.0, -3193.2),
+	MansionToSea = Vector3.new(-12463.6, 376.8, -7566.1),
+	SeaToTiki    = Vector3.new(-5096.1, 317.0, -3179.0),
+	TikiToSea    = Vector3.new(-16798.4, 60.4, 290.1),
+}
+
 local YAMA_KATANA_POS = Vector3.new(5251.9, 18, 453.7)
 local TUSHITA_DOOR_POS = Vector3.new(5148.0, 162.4, 910.5)
 local TUSHITA_TORCHES = {
@@ -38,29 +47,22 @@ local TUSHITA_TORCHES = {
 
 local ISLAND_CENTERS = {
 	{ Name = "SeaCastle", Pos = Vector3.new(-5060.4, 317.0, -3193.2) },
-	{ Name = "Tiki", Pos = Vector3.new(-16540.0, 55.0, 1050.0) },
-	{ Name = "Hydra", Pos = Vector3.new(5714.06, 19.27, 255.34) },
-	{ Name = "Turtle", Pos = Vector3.new(-12462.0, 374.0, -7552.0) },
-	{ Name = "Mansion", Pos = Vector3.new(-12550.0, 337.0, -7425.0) },
+	{ Name = "Tiki", Pos = Vector3.new(-16798.4, 60.4, 290.1) },
+	{ Name = "Hydra", Pos = Vector3.new(5650.9, 1015.7, -350.4) },
+	{ Name = "Mansion", Pos = Vector3.new(-12463.6, 376.8, -7566.1) },
 	{ Name = "Port", Pos = Vector3.new(-289.0, 43.0, 5580.0) },
 	{ Name = "SeaOfTreats", Pos = Vector3.new(-2095.0, 70.0, -12395.0) },
 	{ Name = "Cafe", Pos = Vector3.new(-382.0, 73.0, 290.0) },
 	{ Name = "Jungle", Pos = Vector3.new(-1249.0, 12.0, 342.0) },
 }
 
--- Portal routes theo chiều đảo -> đảo (dùng requestEntrance đúng vector)
 local PORTAL_ROUTES = {
-	["Tiki->SeaCastle"] = { Name = "TikiToSeaCastle", From = Vector3.new(-16540.0, 55.0, 1050.0), Entrance = Vector3.new(-16540.0, 55.0, 1050.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["SeaCastle->Tiki"] = { Name = "SeaCastleToTiki", From = Vector3.new(-5092.0, 314.5, -3155.0), Entrance = Vector3.new(-5092.0, 314.5, -3155.0), Dest = Vector3.new(-16540.0, 55.0, 1050.0) },
-	["Hydra->SeaCastle"] = { Name = "HydraToSeaCastle", From = Vector3.new(5714.06, 19.27, 255.34), Entrance = Vector3.new(5714.06, 19.27, 255.34), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["Turtle->SeaCastle"] = { Name = "TurtleToSeaCastle", From = Vector3.new(-12462.0, 374.0, -7552.0), Entrance = Vector3.new(-12462.0, 374.0, -7552.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["Mansion->SeaCastle"] = { Name = "MansionToSeaCastle", From = Vector3.new(-12550.0, 337.0, -7425.0), Entrance = Vector3.new(-12550.0, 337.0, -7425.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["SeaOfTreats->SeaCastle"] = { Name = "SeaOfTreatsToSeaCastle", From = Vector3.new(-2095.0, 70.0, -12395.0), Entrance = Vector3.new(-2095.0, 70.0, -12395.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["Port->SeaCastle"] = { Name = "PortToSeaCastle", From = Vector3.new(-289.0, 43.0, 5580.0), Entrance = Vector3.new(-289.0, 43.0, 5580.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["Cafe->SeaCastle"] = { Name = "CafeToSeaCastle", From = Vector3.new(-382.0, 73.0, 290.0), Entrance = Vector3.new(-382.0, 73.0, 290.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["Jungle->SeaCastle"] = { Name = "JungleToSeaCastle", From = Vector3.new(-1249.0, 12.0, 342.0), Entrance = Vector3.new(-1249.0, 12.0, 342.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
-	["SeaCastle->SeaOfTreats"] = { Name = "SeaCastleToSeaOfTreats", From = Vector3.new(-5092.0, 314.5, -3155.0), Entrance = Vector3.new(-5092.0, 314.5, -3155.0), Dest = Vector3.new(-2095.0, 70.0, -12395.0) },
-	["SeaCastle->Hydra"] = { Name = "SeaCastleToHydra", From = Vector3.new(-5092.0, 314.5, -3155.0), Entrance = Vector3.new(-5092.0, 314.5, -3155.0), Dest = Vector3.new(5714.06, 19.27, 255.34) },
+	["SeaCastle->Hydra"] = { Name = "SeaToHydra", Entrance = CONG.SeaToHydra, Dest = CONG.HydraToSea },
+	["Hydra->SeaCastle"] = { Name = "HydraToSea", Entrance = CONG.HydraToSea, Dest = CONG.SeaToHydra },
+	["SeaCastle->Mansion"] = { Name = "SeaToMansion", Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
+	["Mansion->SeaCastle"] = { Name = "MansionToSea", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
+	["SeaCastle->Tiki"] = { Name = "SeaToTiki", Entrance = CONG.SeaToTiki, Dest = CONG.TikiToSea },
+	["Tiki->SeaCastle"] = { Name = "TikiToSea", Entrance = CONG.TikiToSea, Dest = CONG.SeaToTiki },
 }
 
 local Config = {
@@ -247,6 +249,7 @@ SyncAutoLoadQueue()
 local joinServerClock = os.clock()
 local busy, hopInFlight, hopAttemptedThisServer, seaTravelAttempted = false, false, false, false
 local tried, lastJobId, lastHopTry, hopGeneration = {}, nil, 0, 0
+if type(game.JobId) == "string" and game.JobId ~= "" then tried[game.JobId] = true end
 local checkMissingSince, noServerRetryAt, forceFreshNextHop = nil, 0, false
 local activeFightLabel, activeBuyLabel, questStatusLabel = nil, nil, nil
 local seaNoticeUntil, seaNoticeText, lastSeaTravelAt = 0, "", 0
@@ -428,12 +431,8 @@ local function FindPortalRoute(fromPos, targetPos)
 	if not fromIsland or not toIsland or fromIsland == toIsland then return nil end
 	local directKey = fromIsland .. "->" .. toIsland
 	if PORTAL_ROUTES[directKey] then return PORTAL_ROUTES[directKey] end
-	if toIsland == "SeaCastle" then
-		return PORTAL_ROUTES[fromIsland .. "->SeaCastle"]
-	end
-	if fromIsland == "SeaCastle" then
-		return PORTAL_ROUTES["SeaCastle->" .. toIsland]
-	end
+	if toIsland == "SeaCastle" then return PORTAL_ROUTES[fromIsland .. "->SeaCastle"] end
+	if fromIsland == "SeaCastle" then return PORTAL_ROUTES["SeaCastle->" .. toIsland] end
 	return nil
 end
 
@@ -856,11 +855,8 @@ do
 	local function FireCombatBurst(tool, target, models, parts, dir)
 		hitSeq += 1
 		local lc = FindLeftClickRemote(tool)
-		if lc then
-			pcall(function() lc:FireServer(dir, hitSeq) end)
-		end
+		if lc then pcall(function() lc:FireServer(dir, hitSeq) end) end
 		pcall(function() tool:Activate() end)
-
 		for _, r in ipairs(registerAttackRemotes) do
 			if r and r.Parent then pcall(function() r:FireServer(0) end) end
 		end
@@ -1029,7 +1025,7 @@ local function FindBaristaNpc()
 			if typeof(pos) == "Vector3" then return name, pos end
 		end
 	end
-	return nil, nil
+	return nil, Vector3.new(-588.0, 7.6, 305.0)
 end
 
 local function NormalizeColorName(s) return string.lower(tostring(s or "")):gsub("[%s_%-]", "") end
@@ -1126,21 +1122,28 @@ local function StepAutoBuyHakiColor(dt)
 	local targetPos = npcPos + Vector3.new(0, 4, 0)
 	local delta = targetPos - hrp.Position
 	activeBuyLabel = "Buy " .. colorName; SetTopBarStatus(activeBuyLabel, 5)
-	if delta.Magnitude > 7 then
+	if delta.Magnitude > 9 then
 		local maxStep = Config.GlideSpeed * realDt
 		local nextPos = delta.Magnitude > maxStep and (hrp.Position + delta.Unit * maxStep) or targetPos
 		SetNoClipCached()
 		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 		hrp.CFrame = CFrame.lookAt(nextPos, npcPos); return
 	end
-	if (now - lastDealerCheck) < 2.5 then return end
+	if (now - lastDealerCheck) < 2.0 then return end
 	lastDealerCheck = now
 	local matched, info = DealerMatchesTarget(colorName)
-	if not matched then activeBuyLabel = (info and info ~= "") and ("Dealer: " .. tostring(info)) or ("Haki: No " .. colorName); SetTopBarStatus(activeBuyLabel, 5); return end
-	if (now - lastBuyInvoke) < 2 then return end
-	lastBuyInvoke = now
-	InvokeCommF("ColorsDealer", "2")
-	boughtHakiSession[colorName] = true; activeBuyLabel = "Bought " .. colorName; SetTopBarStatus(activeBuyLabel, 5)
+	if (now - lastBuyInvoke) >= 2.0 then
+		lastBuyInvoke = now
+		local r1 = InvokeCommF("ColorsDealer", "2")
+		if matched or r1 == true then
+			boughtHakiSession[colorName] = true
+			activeBuyLabel = "Bought " .. colorName
+			SetTopBarStatus(activeBuyLabel, 5)
+			return
+		end
+	end
+	activeBuyLabel = (info and info ~= "") and ("Dealer: " .. tostring(info)) or ("Checking " .. colorName)
+	SetTopBarStatus(activeBuyLabel, 5)
 end
 
 local function TravelToSea(requiredSea)
@@ -1173,7 +1176,7 @@ end
 local function NormalizeServerEntry(s)
 	if type(s) ~= "table" then return nil end
 	local jobId = s.jobid or s.jobId or s.id or s.guid
-	if type(jobId) ~= "string" or jobId == "" or jobId == game.JobId then return nil end
+	if type(jobId) ~= "string" or jobId == "" or jobId == game.JobId or tried[jobId] then return nil end
 	return {
 		jobId = jobId,
 		placeId = tonumber(s.placeid or s.placeId or s.rootPlaceId),
@@ -1243,12 +1246,8 @@ end
 
 local function FetchServer(targetName, forceFresh)
 	local entries = FetchServersForTarget(targetName, forceFresh)
-	local candidates = {}
-	for _, s in ipairs(entries) do table.insert(candidates, s.jobId) end
-	for _, jobId in ipairs(candidates) do if not tried[jobId] then return jobId end end
-	if #candidates > 0 then
-		for _, jobId in ipairs(candidates) do tried[jobId] = nil end
-		return candidates[1]
+	for _, s in ipairs(entries) do
+		if not tried[s.jobId] then return s.jobId end
 	end
 	return FetchRobloxFallbackServer()
 end
@@ -1261,7 +1260,7 @@ local function SkipFailedJobAndHop(reason)
 end
 
 local function TeleportToJobId(jobId, labelText)
-	if type(jobId) ~= "string" or jobId == "" then return false end
+	if type(jobId) ~= "string" or jobId == "" or tried[jobId] then return false end
 	SyncAutoLoadQueue()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
@@ -1308,8 +1307,8 @@ local function HopToServer(targetName, immediate)
 	end
 	if myGen ~= hopGeneration then hopInFlight, busy = false, false; return false end
 	if not jobId then
-		SetTopBarStatus("No server " .. targetName, 6)
-		noServerRetryAt = os.clock() + 8; forceFreshNextHop = true; table.clear(tried)
+		SetTopBarStatus("No server " .. targetName, 5)
+		noServerRetryAt = os.clock() + 8; forceFreshNextHop = true
 		hopAttemptedThisServer, hopInFlight, busy = false, false, false; return false
 	end
 
@@ -1386,7 +1385,8 @@ local function HopEliteBrowser()
 		local ok, list = pcall(function() return browser:InvokeServer(page) end)
 		if ok and type(list) == "table" then
 			for id, info in pairs(list) do
-				if id ~= game.JobId and type(info) == "table" and (info.Count or 12) < 11 then
+				if id ~= game.JobId and not tried[id] and type(info) == "table" and (info.Count or 12) < 11 then
+					tried[id] = true
 					pcall(function() browser:InvokeServer("teleport", id) end)
 					task.wait(8)
 				end
@@ -1459,15 +1459,15 @@ local function HopToIndraTushita()
 	if browser and ok and type(result) == "table" and type(result.data) == "table" then
 		for _, s in ipairs(result.data) do
 			if not Config.AutoTushitaHop then return end
-			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tushitaTriedJobs[s.jobid] then
-				tushitaTriedJobs[s.jobid] = true
+			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
+				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
 				questStatusLabel = "Hopping for rip_indra"; SetTopBarStatus(questStatusLabel, 5)
 				pcall(function() browser:InvokeServer("teleport", s.jobid) end)
 				task.wait(8)
 			end
 		end
 	end
-	questStatusLabel = "No rip_indra server, wait 30s"; SetTopBarStatus(questStatusLabel, 5)
+	questStatusLabel = "No server rip_indra True Form"; SetTopBarStatus(questStatusLabel, 5)
 	task.wait(30)
 end
 
@@ -1664,7 +1664,7 @@ else
 			end,
 		})
 
-		-- Manual Hop Tab (no Refresh button under Target)
+		-- Manual Hop Tab
 		local manualServerMap = {}
 		local selectedManualLabel = nil
 		local ServerDropdown = nil
@@ -1687,8 +1687,9 @@ else
 				table.insert(labels, label)
 			end
 			if #labels == 0 then
-				labels = { "No servers found" }
+				labels = { "No server " .. tName }
 				selectedManualLabel = nil
+				SetTopBarStatus("No server " .. tName, 5)
 			else
 				selectedManualLabel = labels[1]
 			end
@@ -1724,7 +1725,7 @@ else
 				task.spawn(function()
 					local entry = selectedManualLabel and manualServerMap[selectedManualLabel] or nil
 					if not entry or not entry.jobId then
-						NotifyFluent("Manual Hop", "Select a valid server first", 5)
+						SetTopBarStatus("No server " .. tostring(Config.ManualTarget), 5)
 						return
 					end
 					SetTopBarStatus("Checking API server...", 5)
@@ -1738,7 +1739,7 @@ else
 						end
 					end
 					if not aliveInApi then
-						NotifyFluent("Manual Hop", "Server no longer in API, refreshing...", 5)
+						SetTopBarStatus("No server " .. tostring(Config.ManualTarget), 5)
 						RefreshManualServers(Config.ManualTarget)
 						return
 					end
@@ -1763,7 +1764,7 @@ else
 		UI_Toggles.AutoBuyHakiColor = Tabs.Farm:AddToggle("AutoBuyHakiColor", {
 			Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor,
 			Callback = function(v)
-				Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0
+				Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0
 				activeBuyLabel = Config.AutoBuyHakiColor and ("Haki Check " .. tostring(Config.HopTarget)) or nil
 				SetTopBarStatus(activeBuyLabel or "tawxm", 5); SaveConfig()
 			end,
@@ -1936,7 +1937,7 @@ RunService.Heartbeat:Connect(function(dt)
 			if raidCount > 0 and IsModelAlive(raidPart) then
 				StepFollowTarget(raidPart, "Fight " .. tostring(raidName or "Raid castle"), dt)
 			else
-				StepGlideToPos(CASTLE_POS, "Tween to Castle", dt)
+				StepGlideToPos(CONG.SeaToMansion, "Tween to Castle", dt)
 			end
 		elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
 			local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
