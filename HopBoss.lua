@@ -588,7 +588,6 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 	if bossName == "Cake Queen" then
 		if not bossAlive or not targetPos then return false end
 		local distToBoss = (hrp.Position - targetPos).Magnitude
-		-- Ở gần thì tween luôn, không gọi Sleigh hay chờ cutscene
 		if distToBoss <= CAKE_QUEEN_TWEEN_DIRECT_DIST then
 			return false
 		end
@@ -909,7 +908,7 @@ local fruitRemoteCache = setmetatable({}, { __mode = "k" })
 local FRUIT_KW = { "fruit", "kitsune", "leopard", "dough", "dragon", "buddha", "magma", "light", "ice", "flame", "quake", "venom", "shadow", "control", "spirit", "mammoth", "trex", "portal", "rumble", "sound", "blizzard", "gas", "yeti", "gravity", "phoenix" }
 local GUN_KW = { "gun", "rifle", "pistol", "bow", "musket", "kabucha", "guitar", "slingshot", "flintlock", "cannon", "acidum", "serpent" }
 local SWORD_KW = { "sword", "katana", "blade", "cutlass", "sabre", "saber", "cdk", "ttk", "yama", "tushita", "rengoku", "spikey", "buddy", "midnight", "anchor", "hallow", "pole", "bisento", "scythe", "trident", "jitte", "shark saw", "fox lamp", "canvander", "wando", "shisui", "saddi" }
-local MELEE_KW = { "combat", "black leg", "electro", "water kung fu", "dragon claw", "superhuman", "death step", "sharkman", "electric claw", "dragon talon", "godhuman", "sanguine" }
+local MELEE_KW = { "combat", "black leg", "electro", "water kung fu", "dragon claw", "superhuman", "death step", "sharkman", "electric claw", "dragon talon", "godhuman", "sanguine", "blood", "huyết" }
 
 local function HasAny(s, list)
 	for i = 1, #list do
@@ -1012,22 +1011,57 @@ end
 
 local remAttack, remHit, remShootGun, remVal2 = nil, nil, nil, nil
 local lastRemoteScan = 0
-local function ScanRemotesOnce()
+local loggedMissingRemotes = false
+
+local function ScanRemotesOnce(force)
 	local now = os.clock()
-	if (now - lastRemoteScan) < Config.RescanInterval and (remAttack or remHit or remShootGun) then return end
+	if not force and (now - lastRemoteScan) < Config.RescanInterval and (remAttack or remHit or remShootGun) then
+		return
+	end
 	lastRemoteScan = now
-	local net = ReplicatedStorage:FindFirstChild("Modules")
-	net = net and net:FindFirstChild("Net")
-	local container = net or ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage
-	for _, obj in ipairs(container:GetDescendants()) do
-		if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
-			local n = string.lower(obj.Name)
-			if obj:IsA("RemoteEvent") and n:find("registerattack", 1, true) then remAttack = obj
-			elseif obj:IsA("RemoteEvent") and n:find("registerhit", 1, true) then remHit = obj
-			elseif obj:IsA("RemoteEvent") and n:find("shootgun", 1, true) then remShootGun = obj
-			elseif n:find("validator2", 1, true) then remVal2 = obj end
+
+	local function scanContainer(container)
+		if not container then return end
+		for _, obj in ipairs(container:GetDescendants()) do
+			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+				local n = string.lower(obj.Name)
+				if n:find("registerattack", 1, true) then
+					remAttack = obj
+				elseif n:find("registerhit", 1, true) then
+					remHit = obj
+				elseif n:find("shootgun", 1, true) then
+					remShootGun = obj
+				elseif n:find("validator2", 1, true) then
+					remVal2 = obj
+				end
+			end
 		end
 	end
+
+	local net = ReplicatedStorage:FindFirstChild("Modules")
+	net = net and net:FindFirstChild("Net")
+	scanContainer(net)
+	if not remAttack or not remHit then
+		scanContainer(ReplicatedStorage:FindFirstChild("Remotes"))
+	end
+	if not remAttack or not remHit then
+		scanContainer(ReplicatedStorage)
+	end
+	if (not remAttack or not remHit) and not loggedMissingRemotes then
+		loggedMissingRemotes = true
+		print("[tawxm] Warn remote missing:", "remAttack=", tostring(remAttack), "remHit=", tostring(remHit))
+	end
+end
+
+local function FireOrInvokeRemote(rem, ...)
+	if not IsAlive(rem) then return false end
+	local args = { ... }
+	if rem:IsA("RemoteEvent") then
+		return pcall(function() rem:FireServer(table.unpack(args)) end)
+	elseif rem:IsA("RemoteFunction") then
+		return pcall(function() rem:InvokeServer(table.unpack(args)) end)
+	end
+	return false
 end
 
 local lockedBossPart = nil
@@ -1498,8 +1532,9 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
 	if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Hop error") end
 end)
 
--- Attack: đánh nhanh mọi loại Võ & Kiếm (cùng luồng remote + Activate dự phòng)
-local lastAtk, lastFruit, lastGun, lastVal2 = 0, 0, 0, 0
+-- Attack: không dùng tool:Activate() ở Võ & Kiếm, tương thích đa acc (Godhuman / Sanguine / Sword)
+local lastAtk, lastFruit, lastGun, lastVal2, lastFallbackClick = 0, 0, 0, 0, 0
+
 local function CollectNearbyEnemies(hrp)
 	local enemies = workspace:FindFirstChild("Enemies")
 	local models, parts = {}, {}
@@ -1522,27 +1557,48 @@ local function CollectNearbyEnemies(hrp)
 	return models, parts
 end
 
+local function TryFallbackClick(now)
+	if (now - lastFallbackClick) < 0.08 then return end
+	lastFallbackClick = now
+	if type(mouse1click) == "function" then
+		pcall(mouse1click)
+		return
+	end
+	local okVim, vim = pcall(function() return game:GetService("VirtualInputManager") end)
+	if okVim and vim then
+		pcall(function()
+			vim:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+			vim:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+		end)
+	end
+end
+
 local function FireMeleeOrSwordRemoteM1(tool, target, models, parts, now)
 	if not IsAlive(tool) or (now - lastAtk) < Config.BurstInterval then return end
-	lastAtk = now; ScanRemotesOnce()
-	local fired = false
+	lastAtk = now
+	ScanRemotesOnce(not remAttack and not remHit)
+
+	local sent = false
 	if IsAlive(remAttack) then
-		fired = pcall(function() remAttack:FireServer(Config.BurstInterval) end)
+		sent = FireOrInvokeRemote(remAttack, Config.BurstInterval) or sent
 	end
 	if IsAlive(remHit) and target then
 		local extra = {}
-		for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
-		fired = pcall(function() remHit:FireServer(target, extra) end) or fired
+		for i = 2, #parts do
+			table.insert(extra, { models[i], parts[i] })
+		end
+		sent = FireOrInvokeRemote(remHit, target, extra) or sent
 	end
-	if not fired or ClassifyTool(tool) == "Sword" then
-		pcall(function() tool:Activate() end)
+	if not sent then
+		TryFallbackClick(now)
 	end
 end
 
 local function FireFruitRemoteM1(tool, hrp, target, models, parts, now)
 	if (now - lastFruit) < Config.FruitInterval then return end
 	local lc = FindLeftClickRemote(tool)
-	lastFruit = now; ScanRemotesOnce()
+	lastFruit = now
+	ScanRemotesOnce(not remAttack and not remHit)
 	local dir = target and ((target.Position - hrp.Position).Magnitude > 0.001 and (target.Position - hrp.Position).Unit or hrp.CFrame.LookVector) or hrp.CFrame.LookVector
 	if IsAlive(lc) then
 		for _ = 1, 2 do
@@ -1555,32 +1611,31 @@ local function FireFruitRemoteM1(tool, hrp, target, models, parts, now)
 	else
 		pcall(function() tool:Activate() end)
 	end
-	if IsAlive(remAttack) then pcall(function() remAttack:FireServer(Config.FruitInterval) end) end
+	if IsAlive(remAttack) then FireOrInvokeRemote(remAttack, Config.FruitInterval) end
 	if IsAlive(remHit) and target then
 		local extra = {}
 		for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
-		pcall(function() remHit:FireServer(target, extra) end)
+		FireOrInvokeRemote(remHit, target, extra)
 	end
 end
 
 local function FireGunRemoteFast(tool, target, parts, now)
 	if (now - lastGun) < Config.GunInterval then return end
-	lastGun = now; ScanRemotesOnce()
+	lastGun = now
+	ScanRemotesOnce(not remShootGun)
 	local token = tool:GetAttribute("Token") or tool:GetAttribute("ValidatorToken")
 	if IsAlive(remShootGun) then
-		pcall(function()
-			if token ~= nil then remShootGun:FireServer(target.Position, parts, token)
-			else remShootGun:FireServer(target.Position, parts) end
-		end)
+		if token ~= nil then
+			FireOrInvokeRemote(remShootGun, target.Position, parts, token)
+		else
+			FireOrInvokeRemote(remShootGun, target.Position, parts)
+		end
 	else
 		pcall(function() tool:Activate() end)
 	end
 	if Config.SendValidator2Extra and IsAlive(remVal2) and (now - lastVal2) >= Config.Validator2Cooldown then
 		lastVal2 = now
-		pcall(function()
-			if remVal2:IsA("RemoteEvent") then remVal2:FireServer(tool, target.Position, token)
-			elseif remVal2:IsA("RemoteFunction") then remVal2:InvokeServer(tool, target.Position, token) end
-		end)
+		FireOrInvokeRemote(remVal2, tool, target.Position, token)
 	end
 end
 
@@ -1603,9 +1658,13 @@ local function AttackStep()
 	local tool = EnsureWeaponEquipped()
 	if not Config.FastAttack or not IsAlive(tool) then return end
 	local kind = ClassifyTool(tool) or Config.WeaponType
-	if kind == "Fruit" then FireFruitRemoteM1(tool, hrp, target, models, parts, now)
-	elseif kind == "Gun" then FireGunRemoteFast(tool, target, parts, now)
-	else FireMeleeOrSwordRemoteM1(tool, target, models, parts, now) end
+	if kind == "Fruit" then
+		FireFruitRemoteM1(tool, hrp, target, models, parts, now)
+	elseif kind == "Gun" then
+		FireGunRemoteFast(tool, target, parts, now)
+	else
+		FireMeleeOrSwordRemoteM1(tool, target, models, parts, now)
+	end
 end
 
 local function IsRaidActive()
