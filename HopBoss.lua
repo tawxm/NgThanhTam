@@ -21,7 +21,8 @@ local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
 local CASTLE_RADIUS = 1000
 local CAKE_PRINCE_DOUGH_POS = Vector3.new(-2134.81, 70.46, -12400.38)
 local CAKE_QUEEN_SLEIGH_DIST = 260
-local CAKE_QUEEN_CUTSCENE_WAIT = 2.6
+local CAKE_QUEEN_SPAWN_DELAY = 30
+local CAKE_QUEEN_CUTSCENE_WAIT = 8
 local HYDRA_PORTAL_POS = Vector3.new(5661.5, 1013.0, -334.9)
 local WATERFALL_PORTAL_POS = Vector3.new(-5092.0, 314.5, -3155.0)
 local YAMA_SHRINE_POS = Vector3.new(7527.0, 338.0, -2865.0)
@@ -32,7 +33,7 @@ local Config = {
 	AutoHop = false,
 	HopTarget = "Dough King",
 	HopDelay = 4,
-	HopSearchTimeout = 4,
+	HopSearchTimeout = 5,
 
 	AutoFarmTarget = false,
 	AutoPirate = false,
@@ -157,18 +158,22 @@ end
 
 local function SaveConfig()
 	if type(writefile) == "function" then
-		writefile(ConfigFile, HttpService:JSONEncode(Config))
+		pcall(function()
+			writefile(ConfigFile, HttpService:JSONEncode(Config))
+		end)
 	end
 end
 
 local function LoadConfig()
 	if type(isfile) == "function" and type(readfile) == "function" and isfile(ConfigFile) then
-		local raw = readfile(ConfigFile)
-		if type(raw) == "string" and raw ~= "" then
-			local decoded = HttpService:JSONDecode(raw)
-			for k, v in pairs(decoded) do
-				if Config[k] ~= nil and typeof(v) == typeof(Config[k]) then
-					Config[k] = v
+		local ok, raw = pcall(readfile, ConfigFile)
+		if ok and type(raw) == "string" and raw ~= "" then
+			local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+			if okDec and type(decoded) == "table" then
+				for k, v in pairs(decoded) do
+					if Config[k] ~= nil and typeof(v) == typeof(Config[k]) then
+						Config[k] = v
+					end
 				end
 			end
 		end
@@ -190,7 +195,7 @@ local function EnableArmamentHaki()
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local commF = remotes and remotes:FindFirstChild("CommF_")
 	if commF and commF:IsA("RemoteFunction") then
-		commF:InvokeServer("Buso")
+		pcall(function() commF:InvokeServer("Buso") end)
 	end
 end
 
@@ -199,7 +204,7 @@ local function QueueScriptOnTeleport(code)
 	local q = (typeof(queue_on_teleport) == "function" and queue_on_teleport)
 		or (typeof(syn) == "table" and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
 		or (typeof(fluxus) == "table" and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
-	if q then q(code) end
+	if q then pcall(q, code) end
 end
 
 local function BuildAutoLoadPayload()
@@ -207,7 +212,8 @@ local function BuildAutoLoadPayload()
 		return string.format("loadstring(game:HttpGet(%q))()", Config.ScriptUrl)
 	end
 	if type(isfile) == "function" and type(readfile) == "function" and isfile("tawxm.lua") then
-		return readfile("tawxm.lua")
+		local ok, src = pcall(readfile, "tawxm.lua")
+		if ok then return src end
 	end
 	return nil
 end
@@ -231,7 +237,8 @@ end)
 
 SyncAutoLoadQueue()
 
--- Hop single-shot guard
+-- Hop & Cake Queen Sleigh state
+local joinServerClock = os.clock()
 local busy = false
 local hopInFlight = false
 local hopAttemptedThisServer = false
@@ -251,7 +258,7 @@ local seaNoticeText = ""
 local lastSeaTravelAt = 0
 local cakeDomainEntered = false
 local cakeDomainCooldownUntil = 0
-local cakeQueenSleighDone = false
+local cakeQueenSleighCalled = false
 local cakeQueenCutsceneUntil = 0
 local hopStatusOverride = nil
 local hopStatusUntil = 0
@@ -267,7 +274,7 @@ local function SetToggleValue(key, val)
 	SaveConfig()
 	local t = UI_Toggles[key]
 	if t and t.SetValue then
-		t:SetValue(val)
+		pcall(function() t:SetValue(val) end)
 	end
 end
 
@@ -327,102 +334,15 @@ local function GetBackpack()
 	return IsAlive(bp) and bp or nil
 end
 
--- Inventory sword check via LoadItem (restore previous sword)
-local inventorySwordState = {
-	hasYama = false,
-	hasTushita = false,
-	checking = false,
-	at = 0,
-}
-
 local function FindSwordTool(name)
 	local bp = GetBackpack()
 	local char = LocalPlayer.Character
 	return (bp and bp:FindFirstChild(name)) or (char and char:FindFirstChild(name))
 end
 
-local function CheckInventoryYamaTushita(force)
-	local now = os.clock()
-	if not force and (now - inventorySwordState.at) < 30 then
-		return inventorySwordState.hasYama, inventorySwordState.hasTushita
-	end
-	if inventorySwordState.checking then
-		return inventorySwordState.hasYama, inventorySwordState.hasTushita
-	end
-
-	local char, hum = GetCharState()
-	if not char or not hum then
-		return inventorySwordState.hasYama, inventorySwordState.hasTushita
-	end
-
-	inventorySwordState.checking = true
-	SetTopBarStatus("Checking Yama / Tushita...", 6)
-
-	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
-	local bp = GetBackpack()
-
-	local oldSword = nil
-	for _, place in ipairs({ bp, char }) do
-		if place then
-			for _, tool in ipairs(place:GetChildren()) do
-				if tool:IsA("Tool") and tool.ToolTip == "Sword" then
-					oldSword = tool.Name
-				end
-			end
-		end
-	end
-	local held = char:FindFirstChildOfClass("Tool")
-	local heldName = held and held.Name
-
-	local hasYama = FindSwordTool("Yama") ~= nil
-	local hasTushita = FindSwordTool("Tushita") ~= nil
-
-	for _, name in ipairs({ "Yama", "Tushita" }) do
-		if FindSwordTool(name) then
-			if name == "Yama" then hasYama = true else hasTushita = true end
-		else
-			pcall(function() remote:InvokeServer("LoadItem", name) end)
-			task.wait(2)
-			local found = FindSwordTool(name) ~= nil
-			if name == "Yama" then hasYama = found else hasTushita = found end
-			print(name, found and "FOUND" or "NOT FOUND")
-		end
-	end
-
-	if oldSword then
-		pcall(function() remote:InvokeServer("LoadItem", oldSword) end)
-		task.wait(2)
-	end
-
-	local curChar, curHum = GetCharState()
-	if curChar and curHum then
-		curHum:UnequipTools()
-		local tool = heldName and FindSwordTool(heldName)
-		if tool then
-			curHum:EquipTool(tool)
-		end
-	end
-	print("Previous sword:", oldSword or "none")
-	print("Yama:", hasYama, "| Tushita:", hasTushita)
-
-	inventorySwordState.hasYama = hasYama
-	inventorySwordState.hasTushita = hasTushita
-	inventorySwordState.checking = false
-	inventorySwordState.at = os.clock()
-	return hasYama, hasTushita
-end
-
 local swordCache = {}
 local function HasSword(swordName)
 	local needle = string.lower(swordName)
-	if needle == "yama" then
-		local hasYama = CheckInventoryYamaTushita(false)
-		if hasYama then return true end
-	elseif needle == "tushita" then
-		local _, hasTushita = CheckInventoryYamaTushita(false)
-		if hasTushita then return true end
-	end
-
 	if FindSwordTool(swordName) then return true end
 
 	local now = os.clock()
@@ -488,20 +408,39 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 	end
 
 	if bossName == "Cake Queen" then
-		if now < cakeQueenCutsceneUntil or IsCutsceneActive() then
-			questStatusLabel = "Waiting Sleigh Cutscene..."
+		if not bossAlive or not targetPos then return false end
+		local distToBoss = (hrp.Position - targetPos).Magnitude
+
+		-- Đang chờ hết 8s cutscene sau khi gọi sleigh
+		if cakeQueenSleighCalled and (now < cakeQueenCutsceneUntil or IsCutsceneActive()) then
+			local leftCut = math.max(0, math.ceil(cakeQueenCutsceneUntil - now))
+			questStatusLabel = "Cutscene " .. tostring(leftCut) .. "s"
 			SetTopBarText(questStatusLabel)
 			return true
 		end
-		if bossAlive and targetPos and (hrp.Position - targetPos).Magnitude > CAKE_QUEEN_SLEIGH_DIST and not cakeQueenSleighDone then
-			cakeQueenSleighDone = true
+
+		-- Ở xa boss và chưa gọi sleigh -> tween chờ đủ 30s từ lúc vào server rồi mới Call
+		if distToBoss > CAKE_QUEEN_SLEIGH_DIST and not cakeQueenSleighCalled then
+			local elapsed = now - joinServerClock
+			if elapsed < CAKE_QUEEN_SPAWN_DELAY then
+				local leftSpawn = math.max(0, math.ceil(CAKE_QUEEN_SPAWN_DELAY - elapsed))
+				questStatusLabel = "Tween wait " .. tostring(leftSpawn) .. "s"
+				SetTopBarText(questStatusLabel)
+				-- Tween nhẹ giữ vị trí/không rơi trong lúc chờ 30s
+				SetNoClipCached()
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				return true
+			end
+
+			cakeQueenSleighCalled = true
 			cakeQueenCutsceneUntil = now + CAKE_QUEEN_CUTSCENE_WAIT
 			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 			local sleigh = remotes and remotes:FindFirstChild("ChristmasSleigh")
 			if sleigh and sleigh:IsA("RemoteEvent") then
-				sleigh:FireServer("Call")
+				pcall(function() sleigh:FireServer("Call") end)
 			end
-			questStatusLabel = "Calling Sleigh..."
+			questStatusLabel = "Sleigh called (8s)"
 			SetTopBarText(questStatusLabel)
 			return true
 		end
@@ -537,14 +476,6 @@ local function GetMoonState()
 			break
 		end
 	end
-	if not minsLeft then
-		local folder = ReplicatedStorage:FindFirstChild("MoonState") or Lighting:FindFirstChild("MoonState")
-		local val = folder and (folder:FindFirstChild("MinutesLeft") or folder:FindFirstChild("Timer"))
-		if val and val:IsA("ValueBase") and type(val.Value) == "number" then
-			minsLeft = val.Value
-		end
-	end
-
 	return isFull, minsLeft
 end
 
@@ -566,7 +497,6 @@ local function HasMirageIsland()
 	return false
 end
 
--- Server Browser & Fist/Chalice prediction
 local serverBrowserCache = {
 	info = nil,
 	at = 0,
@@ -575,7 +505,7 @@ local serverBrowserCache = {
 
 local function GetServerBrowserInfo()
 	local now = os.clock()
-	if serverBrowserCache.info and (now - serverBrowserCache.at) < 30 then
+	if serverBrowserCache.info and (now - serverBrowserCache.at) < 45 then
 		return serverBrowserCache.info
 	end
 	if serverBrowserCache.scanning then
@@ -602,21 +532,6 @@ local function GetServerBrowserInfo()
 	return serverBrowserCache.info
 end
 
-local function GetAttributeAgeOffset()
-	local offset = 0
-	for _, obj in ipairs({ workspace, ReplicatedStorage, Lighting }) do
-		for key, value in pairs(obj:GetAttributes()) do
-			local lk = string.lower(tostring(key))
-			if type(value) == "number" and value > 0 then
-				if lk:find("chalice", 1, true) or lk:find("fist", 1, true) or lk:find("serverage", 1, true) or lk:find("uptime", 1, true) then
-					offset = math.max(offset, value % FOUR_HOURS)
-				end
-			end
-		end
-	end
-	return offset
-end
-
 local function GetServerEpochSec()
 	local dist = tonumber(workspace.DistributedGameTime) or 0
 	local info = GetServerBrowserInfo()
@@ -629,14 +544,11 @@ local function GetServerEpochSec()
 			end
 		end
 	end
-	local attrOffset = GetAttributeAgeOffset()
-	local base = math.max(dist, browserAge, attrOffset)
+	local base = math.max(dist, browserAge)
 	if base > 0 then
 		return math.floor(base)
 	end
-	local serverNow = workspace:GetServerTimeNow()
-	if type(serverNow) == "number" and serverNow > 0 then return math.floor(serverNow) end
-	return math.floor(os.time())
+	return math.floor(os.clock() - joinServerClock)
 end
 
 local function CheckEventOrNpcPresent(targetName)
@@ -695,14 +607,14 @@ do
 	frame.Name = "Pill"
 	frame.AnchorPoint = Vector2.new(0.5, 0)
 	frame.Position = UDim2.new(0.5, 0, 0, 8)
-	frame.Size = UDim2.fromOffset(250, 28)
+	frame.Size = UDim2.fromOffset(240, 26)
 	frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
 	frame.BackgroundTransparency = 0.08
 	frame.Visible = true
 	frame.Parent = sg
 
 	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 14)
+	corner.CornerRadius = UDim.new(0, 13)
 	corner.Parent = frame
 
 	local pillStroke = Instance.new("UIStroke")
@@ -755,7 +667,7 @@ do
 	toggleBtn.Name = "TawxmToggleBtn"
 	toggleBtn.AnchorPoint = Vector2.new(0, 0.5)
 	toggleBtn.Position = UDim2.new(0, 12, 0.5, 0)
-	toggleBtn.Size = UDim2.fromOffset(40, 40)
+	toggleBtn.Size = UDim2.fromOffset(38, 38)
 	toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
 	toggleBtn.AutoButtonColor = false
 	toggleBtn.Font = Enum.Font.GothamBold
@@ -807,7 +719,7 @@ do
 
 	toggleBtn.Activated:Connect(function()
 		if FluentWindow and FluentWindow.Minimize then
-			FluentWindow:Minimize()
+			pcall(function() FluentWindow:Minimize() end)
 		end
 	end)
 end
@@ -957,7 +869,7 @@ local function StageFruitEquipped(fruitTool)
 		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 		local commF = remotes and remotes:FindFirstChild("CommF_")
 		if commF and commF:IsA("RemoteFunction") then
-			commF:InvokeServer("EquipFruit", fruitTool.Name)
+			pcall(function() commF:InvokeServer("EquipFruit", fruitTool.Name) end)
 		end
 	end
 end
@@ -1006,7 +918,7 @@ local cachedCakeSpawnerText = "Unknown"
 
 local function GetCakePrinceSpawnerStatus()
 	local now = os.clock()
-	if (now - lastCakeSpawnerCheck) < 1.5 then
+	if (now - lastCakeSpawnerCheck) < 2.0 then
 		return cachedCakeSpawnerText
 	end
 	lastCakeSpawnerCheck = now
@@ -1017,8 +929,8 @@ local function GetCakePrinceSpawnerStatus()
 		return cachedCakeSpawnerText
 	end
 
-	local kq = commF:InvokeServer("CakePrinceSpawner")
-	if kq == nil then return cachedCakeSpawnerText end
+	local ok, kq = pcall(function() return commF:InvokeServer("CakePrinceSpawner") end)
+	if not ok or kq == nil then return cachedCakeSpawnerText end
 
 	local raw = tostring(kq)
 	local left = tonumber(raw:match("%d+"))
@@ -1101,8 +1013,8 @@ local function DealerMatchesTarget(targetColor)
 	local commF = remotes and remotes:FindFirstChild("CommF_")
 	if not (commF and commF:IsA("RemoteFunction")) then return false, nil end
 
-	local res = table.pack(commF:InvokeServer("ColorsDealer", "1"))
-	if not res or res.n == 0 then return false, nil end
+	local ok, res = pcall(function() return table.pack(commF:InvokeServer("ColorsDealer", "1")) end)
+	if not ok or not res or res.n == 0 then return false, nil end
 
 	local wanted = NormalizeColorName(targetColor)
 	local detected = {}
@@ -1286,8 +1198,8 @@ local function StepAutoBuyHakiColor(dt)
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local commF = remotes and remotes:FindFirstChild("CommF_")
 	if commF and commF:IsA("RemoteFunction") then
-		local out = commF:InvokeServer("ColorsDealer", "2")
-		print("[ColorsDealer 2]", colorName, out)
+		local ok, out = pcall(function() return commF:InvokeServer("ColorsDealer", "2") end)
+		print("[ColorsDealer 2]", colorName, ok and out or "err")
 		boughtHakiSession[colorName] = true
 		activeBuyLabel = "Bought " .. colorName
 		SetTopBarText(activeBuyLabel)
@@ -1313,7 +1225,7 @@ local function TravelToSea(requiredSea)
 		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 		local commF = remotes and remotes:FindFirstChild("CommF_")
 		if commF and commF:IsA("RemoteFunction") then
-			commF:InvokeServer(table.unpack(args))
+			pcall(function() commF:InvokeServer(table.unpack(args)) end)
 		end
 	end)
 	return true
@@ -1336,31 +1248,33 @@ local function FetchServer(targetName, forceFresh)
 	for _, apiName in ipairs(aliases) do
 		local url = "https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode(apiName)
 		if forceFresh then url = url .. "&_t=" .. tostring(math.floor(os.clock())) .. "_" .. tostring(math.random(100, 999)) end
-		local result = HttpService:JSONDecode(game:HttpGet(url))
-		if type(result) == "table" and type(result.data) == "table" then
-			for _, s in ipairs(result.data) do
-				local age = s.createdAt and (DateTime.now().UnixTimestamp - DateTime.fromIsoDate(s.createdAt).UnixTimestamp) or math.huge
-				local placeId = tonumber(s.placeid or s.placeId)
-				local jobId = s.jobid or s.jobId
-				local playersCount = tonumber(s.Players or s.players) or 12
-				local entryName = tostring(s.name or "")
-				local matchesName = (entryName == apiName)
-					or (IsHakiColorTarget(targetName) and (
-						entryName:lower():find(targetName:lower(), 1, true)
-						or entryName:lower():find("haki", 1, true)
-						or entryName:lower():find("aura", 1, true)
-					))
-					or (CakeBossTargets[targetName] and (
-						entryName:lower():find("cake", 1, true)
-						or entryName:lower():find("dough king", 1, true)
-					))
-					or ((targetName:lower():find("indra", 1, true) or apiName:lower():find("indra", 1, true)) and (
-						entryName:lower():find("rip_indra", 1, true)
-						or entryName:lower():find("rip indra", 1, true)
-					))
-				if matchesName and placeId == game.PlaceId and playersCount < 12
-					and age < 600 and jobId and jobId ~= game.JobId and not tried[jobId] then
-					return jobId
+		local okGet, raw = pcall(function() return game:HttpGet(url) end)
+		if okGet and type(raw) == "string" and raw ~= "" then
+			local okDec, result = pcall(function() return HttpService:JSONDecode(raw) end)
+			if okDec and type(result) == "table" and type(result.data) == "table" then
+				for _, s in ipairs(result.data) do
+					local placeId = tonumber(s.placeid or s.placeId)
+					local jobId = s.jobid or s.jobId
+					local playersCount = tonumber(s.Players or s.players) or 11
+					local entryName = tostring(s.name or "")
+					local matchesName = (entryName == apiName)
+						or (IsHakiColorTarget(targetName) and (
+							entryName:lower():find(targetName:lower(), 1, true)
+							or entryName:lower():find("haki", 1, true)
+							or entryName:lower():find("aura", 1, true)
+						))
+						or (CakeBossTargets[targetName] and (
+							entryName:lower():find("cake", 1, true)
+							or entryName:lower():find("dough king", 1, true)
+						))
+						or ((targetName:lower():find("indra", 1, true) or apiName:lower():find("indra", 1, true)) and (
+							entryName:lower():find("rip_indra", 1, true)
+							or entryName:lower():find("rip indra", 1, true)
+						))
+					if matchesName and (not placeId or placeId == game.PlaceId) and playersCount < 12
+						and jobId and jobId ~= game.JobId and not tried[jobId] then
+						return jobId
+					end
 				end
 			end
 		end
@@ -1374,6 +1288,7 @@ local function SkipFailedJobAndHop(reason)
 	end
 	busy = false
 	hopInFlight = false
+	hopAttemptedThisServer = false
 	hopGeneration = hopGeneration + 1
 	SetTopBarStatus(reason or "Hop failed, wait...", 4)
 end
@@ -1440,6 +1355,7 @@ local function HopToServer(targetName, immediate)
 		noServerRetryAt = os.clock() + 8
 		forceFreshNextHop = true
 		table.clear(tried)
+		hopAttemptedThisServer = false
 		hopInFlight = false
 		busy = false
 		return false
@@ -1450,9 +1366,9 @@ local function HopToServer(targetName, immediate)
 	SetTopBarStatus("Hop to " .. tostring(jobId), 12)
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
 	if browser and browser:IsA("RemoteFunction") then
-		browser:InvokeServer("teleport", jobId)
+		pcall(function() browser:InvokeServer("teleport", jobId) end)
 	else
-		TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer)
+		pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
 	end
 
 	task.delay(12, function()
@@ -1655,8 +1571,8 @@ local function GetEliteProgress()
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local commF = remotes and remotes:FindFirstChild("CommF_")
 	if commF and commF:IsA("RemoteFunction") then
-		local progress = commF:InvokeServer("EliteHunter", "Progress")
-		if tonumber(progress) then
+		local ok, progress = pcall(function() return commF:InvokeServer("EliteHunter", "Progress") end)
+		if ok and tonumber(progress) then
 			cachedEliteProgress = tonumber(progress)
 		end
 	end
@@ -1691,7 +1607,7 @@ local function AcceptEliteQuest()
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local commF = remotes and remotes:FindFirstChild("CommF_")
 	if commF and commF:IsA("RemoteFunction") then
-		commF:InvokeServer("EliteHunter")
+		pcall(function() commF:InvokeServer("EliteHunter") end)
 	end
 end
 
@@ -1753,7 +1669,7 @@ local function StepAutoYamaHop(dt)
 			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 			local commF = remotes and remotes:FindFirstChild("CommF_")
 			if commF and commF:IsA("RemoteFunction") then
-				commF:InvokeServer("Loadouts")
+				pcall(function() commF:InvokeServer("Loadouts") end)
 			end
 		end
 		return
@@ -1832,9 +1748,9 @@ local function StepAutoTushitaHop(dt)
 		if questTorches then
 			for _, d in ipairs(questTorches:GetDescendants()) do
 				if d:IsA("ProximityPrompt") then
-					fireproximityprompt(d)
+					pcall(fireproximityprompt, d)
 				elseif d:IsA("ClickDetector") then
-					fireclickdetector(d)
+					pcall(fireclickdetector, d)
 				end
 			end
 		end
@@ -1865,8 +1781,8 @@ end
 FluentWindow = Fluent:CreateWindow({
 	Title = "tawxm",
 	SubTitle = "Fluent",
-	TabWidth = 115,
-	Size = UDim2.fromOffset(470, 325),
+	TabWidth = 105,
+	Size = UDim2.fromOffset(440, 290),
 	Acrylic = false,
 	Theme = "Dark",
 	MinimizeKey = Enum.KeyCode.LeftControl,
@@ -1884,7 +1800,7 @@ TimePara = Tabs.Status:AddParagraph({ Title = "Server Time", Content = "00:00:00
 KeyChalicePara = Tabs.Status:AddParagraph({ Title = "Fist / Chalice Prediction", Content = "04:00:00" })
 RaidPara = Tabs.Status:AddParagraph({ Title = "Raid Castle", Content = "None" })
 CakeMobPara = Tabs.Status:AddParagraph({ Title = "Cake Prince Spawner", Content = "Unknown" })
-PlayersPara = Tabs.Status:AddParagraph({ Title = "Players", Content = "0/12" })
+PlayersPara = Tabs.Status:AddParagraph({ Title = "Players", Content = tostring(#Players:GetPlayers()) .. "/12" })
 
 UpdateServerStatusTab = function()
 	local ep = GetServerEpochSec()
@@ -1892,13 +1808,17 @@ UpdateServerStatusTab = function()
 	if rem4h >= FOUR_HOURS then rem4h = 0 end
 	local raid, mobCount = IsRaidActive()
 	local cakeStatus = GetCakePrinceSpawnerStatus()
+	local pCount = #Players:GetPlayers()
 	SafeSetPara(MoonPara, tostring(GetMoonPercent()) .. "%")
 	SafeSetPara(TimePara, FormatHMS(workspace.DistributedGameTime))
 	SafeSetPara(KeyChalicePara, FormatHMS(rem4h))
 	SafeSetPara(RaidPara, raid and ("Active: " .. tostring(mobCount) .. " mobs") or "No raid")
 	SafeSetPara(CakeMobPara, cakeStatus)
-	SafeSetPara(PlayersPara, tostring(#Players:GetPlayers()) .. "/12")
+	SafeSetPara(PlayersPara, tostring(pCount) .. "/12")
 end
+
+Players.PlayerAdded:Connect(UpdateServerStatusTab)
+Players.PlayerRemoving:Connect(UpdateServerStatusTab)
 
 Tabs.Hop:AddDropdown("HopTarget", {
 	Title = "Hop Target",
@@ -1909,7 +1829,7 @@ Tabs.Hop:AddDropdown("HopTarget", {
 		Config.HopTarget = v
 		lockedBossPart = nil
 		cakeDomainEntered = false
-		cakeQueenSleighDone = false
+		cakeQueenSleighCalled = false
 		checkMissingSince = nil
 		noServerRetryAt = 0
 		hopAttemptedThisServer = false
@@ -1943,7 +1863,7 @@ UI_Toggles.AutoFarmTarget = Tabs.Farm:AddToggle("AutoFarmTarget", {
 		if not v then
 			lockedBossPart = nil
 			cakeDomainEntered = false
-			cakeQueenSleighDone = false
+			cakeQueenSleighCalled = false
 		end
 		SaveConfig()
 	end,
@@ -1974,15 +1894,10 @@ UI_Toggles.AutoYamaHop = Tabs.Farm:AddToggle("AutoYamaHop", {
 		Config.AutoYamaHop = v
 		lastEliteProgressCheck = 0
 		swordCache["yama"] = nil
-		inventorySwordState.at = 0
 		hopAttemptedThisServer = false
 		SaveConfig()
-		if v then
-			task.spawn(function()
-				if HasSword("Yama") then
-					SetTopBarText("You already have Yama")
-				end
-			end)
+		if v and HasSword("Yama") then
+			SetTopBarText("You already have Yama")
 		end
 	end,
 })
@@ -1992,25 +1907,11 @@ UI_Toggles.AutoTushitaHop = Tabs.Farm:AddToggle("AutoTushitaHop", {
 	Callback = function(v)
 		Config.AutoTushitaHop = v
 		swordCache["tushita"] = nil
-		inventorySwordState.at = 0
 		hopAttemptedThisServer = false
 		SaveConfig()
-		if v then
-			task.spawn(function()
-				if HasSword("Tushita") then
-					SetTopBarText("You already have Tushita")
-				end
-			end)
+		if v and HasSword("Tushita") then
+			SetTopBarText("You already have Tushita")
 		end
-	end,
-})
-Tabs.Farm:AddButton({
-	Title = "Check Yama / Tushita (LoadItem)",
-	Callback = function()
-		task.spawn(function()
-			local hy, ht = CheckInventoryYamaTushita(true)
-			SetTopBarStatus("Y:" .. (hy and "YES" or "NO") .. " | T:" .. (ht and "YES" or "NO"), 5)
-		end)
 	end,
 })
 
@@ -2070,7 +1971,7 @@ print("[tawxm] Step 6: UI Ready")
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
 	if input.KeyCode == Enum.KeyCode.LeftControl and FluentWindow and FluentWindow.Minimize then
-		FluentWindow:Minimize()
+		pcall(function() FluentWindow:Minimize() end)
 	end
 end)
 
@@ -2097,7 +1998,7 @@ task.spawn(function()
 			eventOk, eventLabel = CheckEventOrNpcPresent(targetName)
 		end
 
-		local isWorking = Config.AutoHop or Config.AutoFarmTarget or Config.AutoPirate or Config.AutoBuyHakiColor or Config.AutoYamaHop or Config.AutoTushitaHop or hopInFlight or busy or inventorySwordState.checking or (activeFightLabel ~= nil) or (activeBuyLabel ~= nil) or (questStatusLabel ~= nil) or (hopStatusOverride and now < hopStatusUntil)
+		local isWorking = Config.AutoHop or Config.AutoFarmTarget or Config.AutoPirate or Config.AutoBuyHakiColor or Config.AutoYamaHop or Config.AutoTushitaHop or hopInFlight or busy or (activeFightLabel ~= nil) or (activeBuyLabel ~= nil) or (questStatusLabel ~= nil) or (hopStatusOverride and now < hopStatusUntil)
 		SetTopBarWorking(isWorking)
 
 		local hasTargetHere = (isBoss and isBossAlive) or (isEvent and eventOk) or isHaki
@@ -2110,8 +2011,6 @@ task.spawn(function()
 		if not seaMismatch then
 			if now < seaNoticeUntil and seaNoticeText ~= "" then
 				SetTopBarText(seaNoticeText)
-			elseif inventorySwordState.checking then
-				SetTopBarText("Checking Yama / Tushita...")
 			elseif questStatusLabel then
 				SetTopBarText(questStatusLabel)
 			elseif hopStatusOverride and now < hopStatusUntil then
