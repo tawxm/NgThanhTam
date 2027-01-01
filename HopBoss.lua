@@ -243,7 +243,7 @@ end)
 
 SyncAutoLoadQueue()
 
--- Runtime state (giữ nguyên system hop)
+-- Runtime state (giu nguyen system hop)
 local joinServerClock = os.clock()
 local busy = false
 local hopInFlight = false
@@ -341,29 +341,102 @@ local function GetBackpack()
 end
 
 local function FindSwordTool(name)
+	local needle = string.lower(tostring(name or ""))
+	if needle == "" then return nil end
 	local bp = GetBackpack()
 	local char = LocalPlayer.Character
-	return (bp and bp:FindFirstChild(name)) or (char and char:FindFirstChild(name))
-end
-
-local swordCache = {}
-local function HasSword(swordName)
-	local needle = string.lower(swordName)
-	if FindSwordTool(swordName) then return true end
-	local now = os.clock()
-	local entry = swordCache[needle]
-	if entry and (now - entry.at) < 4 then return entry.val end
-	local found = false
-	local starterPack = game:FindService("StarterPack")
-	if starterPack then
-		for _, t in ipairs(starterPack:GetChildren()) do
-			if t:IsA("Tool") and string.lower(t.Name):find(needle, 1, true) then
-				found = true
-				break
+	for _, container in ipairs({ char, bp }) do
+		if container then
+			for _, t in ipairs(container:GetChildren()) do
+				if t:IsA("Tool") and string.lower(t.Name):find(needle, 1, true) then
+					return t
+				end
 			end
 		end
 	end
-	swordCache[needle] = { val = found, at = now }
+	return nil
+end
+
+-- Auto Check Item (LoadItem -> kiem tra Yama/Tushita -> tra ve kiem cu)
+local loadItemState = {
+	busy = false,
+	lastCheck = {},
+	owned = {},
+}
+
+local function GetEquippedSwordName()
+	local char = LocalPlayer.Character
+	local bp = GetBackpack()
+	local held = char and char:FindFirstChildOfClass("Tool")
+	if held and tostring(held.ToolTip) == "Sword" then
+		return held.Name, held.Name
+	end
+
+	local lastSword = nil
+	for _, container in ipairs({ bp, char }) do
+		if container then
+			for _, tool in ipairs(container:GetChildren()) do
+				if tool:IsA("Tool") and tostring(tool.ToolTip) == "Sword" then
+					lastSword = tool.Name
+				end
+			end
+		end
+	end
+	return lastSword, held and held.Name or nil
+end
+
+local function CheckAndRestoreSword(swordName, force)
+	local key = string.lower(tostring(swordName or ""))
+	if key == "" then return false end
+
+	if FindSwordTool(swordName) then
+		loadItemState.owned[key] = true
+		return true
+	end
+
+	local now = os.clock()
+	if not force and loadItemState.lastCheck[key] and (now - loadItemState.lastCheck[key]) < 25 then
+		return loadItemState.owned[key] == true
+	end
+
+	if loadItemState.busy then
+		return loadItemState.owned[key] == true
+	end
+
+	loadItemState.busy = true
+	loadItemState.lastCheck[key] = now
+
+	local commF = GetCommF()
+	local oldSword, prevHeldName = GetEquippedSwordName()
+	local found = false
+
+	if commF then
+		questStatusLabel = "Check " .. swordName .. "..."
+		SetTopBarText(questStatusLabel)
+		pcall(function() commF:InvokeServer("LoadItem", swordName) end)
+		task.wait(1.6)
+		found = FindSwordTool(swordName) ~= nil
+
+		if oldSword and string.lower(oldSword) ~= key then
+			questStatusLabel = "Restore " .. oldSword .. "..."
+			SetTopBarText(questStatusLabel)
+			pcall(function() commF:InvokeServer("LoadItem", oldSword) end)
+			task.wait(1.4)
+		end
+	end
+
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if char and hum then
+		pcall(function() hum:UnequipTools() end)
+		local restoreTool = prevHeldName and FindSwordTool(prevHeldName)
+		if restoreTool then
+			pcall(function() hum:EquipTool(restoreTool) end)
+		end
+	end
+
+	loadItemState.owned[key] = found
+	loadItemState.busy = false
 	return found
 end
 
@@ -488,45 +561,63 @@ local function HasMirageIsland()
 	return false
 end
 
-local serverBrowserCache = { info = nil, at = 0, scanning = false }
-local function GetServerBrowserInfo()
-	local now = os.clock()
-	if serverBrowserCache.info and (now - serverBrowserCache.at) < 45 then
-		return serverBrowserCache.info
+-- Server Time scanner
+local TIME_WORDS = { "time", "uptime", "start", "age", "born", "created" }
+local function MatchTimeWord(name)
+	local lower = string.lower(tostring(name or ""))
+	for i = 1, #TIME_WORDS do
+		if lower:find(TIME_WORDS[i], 1, true) then return true end
 	end
-	if serverBrowserCache.scanning then return serverBrowserCache.info end
-	serverBrowserCache.scanning = true
+	return false
+end
+
+local serverTimeCache = { bestSec = 0, at = 0, scanning = false }
+local function ScanServerTimeValues()
+	local now = os.clock()
+	if serverTimeCache.scanning then return serverTimeCache.bestSec end
+	if (now - serverTimeCache.at) < 4.0 and serverTimeCache.bestSec > 0 then return serverTimeCache.bestSec end
+	serverTimeCache.scanning = true
+
 	task.spawn(function()
-		local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-		if browser and browser:IsA("RemoteFunction") then
-			for page = 1, 20 do
-				local ok, list = pcall(function() return browser:InvokeServer(page) end)
-				local info = ok and type(list) == "table" and list[game.JobId]
-				if type(info) == "table" then
-					serverBrowserCache.info = info
-					break
+		local best = tonumber(workspace.DistributedGameTime) or 0
+		local roots = { workspace, ReplicatedStorage, Lighting, LocalPlayer }
+		for _, root in ipairs(roots) do
+			if IsAlive(root) then
+				local list = root:GetDescendants()
+				table.insert(list, root)
+				for _, obj in ipairs(list) do
+					for key, value in pairs(obj:GetAttributes()) do
+						if MatchTimeWord(key) then
+							local num = tonumber(value)
+							if num and num > 0 then
+								if num > 1e9 then
+									local diff = math.abs(workspace:GetServerTimeNow() - num)
+									if diff < 86400 * 30 then best = math.max(best, diff) end
+								else
+									best = math.max(best, num)
+								end
+							end
+						end
+					end
+					if obj:IsA("ValueBase") and MatchTimeWord(obj.Name) then
+						local num = tonumber(obj.Value)
+						if num and num > 0 and num < 86400 * 30 then best = math.max(best, num) end
+					end
 				end
 			end
 		end
-		serverBrowserCache.at = os.clock()
-		serverBrowserCache.scanning = false
+		serverTimeCache.bestSec = best
+		serverTimeCache.at = os.clock()
+		serverTimeCache.scanning = false
 	end)
-	return serverBrowserCache.info
+
+	return serverTimeCache.bestSec
 end
 
 local function GetServerEpochSec()
 	local dist = tonumber(workspace.DistributedGameTime) or 0
-	local info = GetServerBrowserInfo()
-	local browserAge = 0
-	if type(info) == "table" then
-		for k, v in pairs(info) do
-			local lk = string.lower(tostring(k))
-			if type(v) == "number" and v > 0 and (lk:find("age", 1, true) or lk:find("time", 1, true) or lk:find("uptime", 1, true)) then
-				browserAge = math.max(browserAge, v)
-			end
-		end
-	end
-	local base = math.max(dist, browserAge)
+	local scanned = ScanServerTimeValues()
+	local base = math.max(dist, scanned)
 	return base > 0 and math.floor(base) or math.floor(os.clock() - joinServerClock)
 end
 
@@ -789,23 +880,8 @@ local function EquipSpecificTool(tool)
 end
 
 local function EquipToolByName(name)
-	local needle = string.lower(tostring(name or ""))
-	if needle == "" then return nil end
-	local char = LocalPlayer.Character
-	if char then
-		for _, t in ipairs(char:GetChildren()) do
-			if t:IsA("Tool") and string.lower(t.Name):find(needle, 1, true) then return t end
-		end
-	end
-	local bp = GetBackpack()
-	if bp then
-		for _, t in ipairs(bp:GetChildren()) do
-			if t:IsA("Tool") and string.lower(t.Name):find(needle, 1, true) then
-				return EquipSpecificTool(t)
-			end
-		end
-	end
-	return nil
+	local tool = FindSwordTool(name)
+	return tool and EquipSpecificTool(tool) or nil
 end
 
 local function EnsureWeaponEquipped()
@@ -850,19 +926,20 @@ local function IsBossTarget(name) return BossTargets[name] == true end
 local function IsHakiColorTarget(name) return HakiColorTargets[name] == true end
 local function IsEventTarget(name) return EventTargets[name] == true end
 
+-- Cake Prince check
 local lastCakeSpawnerCheck = 0
 local cachedCakeSpawnerText = "Unknown"
 local function GetCakePrinceSpawnerStatus()
 	local now = os.clock()
-	if (now - lastCakeSpawnerCheck) < 2.0 then return cachedCakeSpawnerText end
+	if (now - lastCakeSpawnerCheck) < 2.5 then return cachedCakeSpawnerText end
 	lastCakeSpawnerCheck = now
 	local commF = GetCommF()
 	if not commF then return cachedCakeSpawnerText end
-	local ok, kq = pcall(function() return commF:InvokeServer("CakePrinceSpawner") end)
-	if not ok or kq == nil then return cachedCakeSpawnerText end
-	local raw = tostring(kq)
-	local left = tonumber(raw:match("%d+"))
-	cachedCakeSpawnerText = left and (tostring(left) .. " mobs left") or raw
+	local ok, result = pcall(function() return commF:InvokeServer("CakePrinceSpawner") end)
+	if not ok or result == nil then return cachedCakeSpawnerText end
+	local raw = tostring(result)
+	local mobsLeft = tonumber(raw:match("%d+"))
+	cachedCakeSpawnerText = mobsLeft ~= nil and ("mobsLeft: " .. tostring(mobsLeft)) or raw
 	return cachedCakeSpawnerText
 end
 
@@ -1104,7 +1181,7 @@ local function CheckBossSeaMismatch(targetName)
 	return false
 end
 
--- System hop giữ nguyên
+-- System hop giu nguyen
 local function FetchServer(targetName, forceFresh)
 	local aliases = ApiTargetAliases[targetName] or { targetName }
 	for _, apiName in ipairs(aliases) do
@@ -1445,7 +1522,7 @@ local function IsTorchLit(torch)
 end
 
 local function StepAutoYamaHop(dt)
-	if HasSword("Yama") then
+	if CheckAndRestoreSword("Yama", false) then
 		questStatusLabel = "You already have Yama"
 		SetTopBarText(questStatusLabel)
 		SetToggleValue("AutoYamaHop", false)
@@ -1474,7 +1551,7 @@ local function StepAutoYamaHop(dt)
 end
 
 local function StepAutoTushitaHop(dt)
-	if HasSword("Tushita") then
+	if CheckAndRestoreSword("Tushita", false) then
 		questStatusLabel = "You already have Tushita"
 		SetTopBarText(questStatusLabel)
 		SetToggleValue("AutoTushitaHop", false)
@@ -1565,7 +1642,7 @@ UpdateServerStatusTab = function()
 	if rem4h >= FOUR_HOURS then rem4h = 0 end
 	local raid, mobCount = IsRaidActive()
 	SafeSetPara(MoonPara, tostring(GetMoonPercent()) .. "%")
-	SafeSetPara(TimePara, FormatHMS(workspace.DistributedGameTime))
+	SafeSetPara(TimePara, FormatHMS(ep))
 	SafeSetPara(KeyChalicePara, FormatHMS(rem4h))
 	SafeSetPara(RaidPara, raid and ("Active: " .. tostring(mobCount) .. " mobs") or "No raid")
 	SafeSetPara(CakeMobPara, GetCakePrinceSpawnerStatus())
@@ -1601,6 +1678,7 @@ UI_Toggles.AutoHop = Tabs.Hop:AddToggle("AutoHop", {
 		checkMissingSince = nil
 		noServerRetryAt = 0
 		hopAttemptedThisServer = false
+		SetTopBarWorking(v or hopInFlight)
 		SaveConfig()
 		if v then CheckBossSeaMismatch(Config.HopTarget) end
 	end,
@@ -1641,10 +1719,17 @@ UI_Toggles.AutoYamaHop = Tabs.Farm:AddToggle("AutoYamaHop", {
 	Callback = function(v)
 		Config.AutoYamaHop = v
 		lastEliteProgressCheck = 0
-		swordCache["yama"] = nil
+		loadItemState.lastCheck["yama"] = nil
 		hopAttemptedThisServer = false
 		SaveConfig()
-		if v and HasSword("Yama") then SetTopBarText("You already have Yama") end
+		if v then
+			task.spawn(function()
+				if CheckAndRestoreSword("Yama", true) then
+					SetTopBarText("You already have Yama")
+					SetToggleValue("AutoYamaHop", false)
+				end
+			end)
+		end
 	end,
 })
 UI_Toggles.AutoTushitaHop = Tabs.Farm:AddToggle("AutoTushitaHop", {
@@ -1652,10 +1737,17 @@ UI_Toggles.AutoTushitaHop = Tabs.Farm:AddToggle("AutoTushitaHop", {
 	Default = Config.AutoTushitaHop,
 	Callback = function(v)
 		Config.AutoTushitaHop = v
-		swordCache["tushita"] = nil
+		loadItemState.lastCheck["tushita"] = nil
 		hopAttemptedThisServer = false
 		SaveConfig()
-		if v and HasSword("Tushita") then SetTopBarText("You already have Tushita") end
+		if v then
+			task.spawn(function()
+				if CheckAndRestoreSword("Tushita", true) then
+					SetTopBarText("You already have Tushita")
+					SetToggleValue("AutoTushitaHop", false)
+				end
+			end)
+		end
 	end,
 })
 
@@ -1725,8 +1817,8 @@ task.spawn(function()
 		local eventOk, eventLabel = false, nil
 		if isEvent then eventOk, eventLabel = CheckEventOrNpcPresent(targetName) end
 
-		local isWorking = Config.AutoHop or Config.AutoFarmTarget or Config.AutoPirate or Config.AutoBuyHakiColor or Config.AutoYamaHop or Config.AutoTushitaHop or hopInFlight or busy or (activeFightLabel ~= nil) or (activeBuyLabel ~= nil) or (questStatusLabel ~= nil) or (hopStatusOverride and now < hopStatusUntil)
-		SetTopBarWorking(isWorking)
+		-- Chi doi sang mau vang khi dang chay toggle Auto Hop (hoac dang hop)
+		SetTopBarWorking(Config.AutoHop == true or hopInFlight == true)
 
 		local hasTargetHere = (isBoss and isBossAlive) or (isEvent and eventOk) or isHaki
 		if hasTargetHere or not Config.AutoHop or seaMismatch then
