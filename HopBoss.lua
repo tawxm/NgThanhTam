@@ -6,8 +6,6 @@ local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
-local VirtualInputManager = nil
-pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
@@ -681,7 +679,7 @@ local function IsFarmingActive()
 	return Config.AutoFarmTarget or Config.AutoPirate or Config.AutoYamaHop or Config.AutoTushitaHop or Config.AutoPullLever
 end
 
--- AttackEngine (fix đánh nhanh thực tế: remote scan + Activate + VIM click)
+-- AttackEngine (đã bỏ VirtualInputManager; dùng RegisterAttack / RegisterHit + LeftClickRemote + Activate)
 local AttackConfig = {
 	Enabled = Config.FastAttack,
 	WeaponType = Config.WeaponType,
@@ -704,8 +702,8 @@ local AttackConfig = {
 
 local AttackEngine = {}
 do
-	local attackRemotes, hitRemotes, gunRemotes = {}, {}, {}
-	local lastScanAt, lastAttackAt, lastFruitAt, lastGunAt, lastVimAt = 0, 0, 0, 0, 0
+	local registerAttackRemotes, registerHitRemotes, gunRemotes = {}, {}, {}
+	local lastScanAt, lastAttackAt, lastFruitAt, lastGunAt = 0, 0, 0, 0
 	local gunReloadUntil, lastSkillAt = 0, 0
 	local connHeartbeat, connRender = nil, nil
 	local hitSeq = 0
@@ -756,27 +754,39 @@ do
 		return nil
 	end
 
+	local function CollectRemotesFrom(root)
+		if not root then return end
+		for _, obj in ipairs(root:GetDescendants()) do
+			if obj:IsA("RemoteEvent") or obj:IsA("UnreliableRemoteEvent") then
+				local n = string.lower(obj.Name)
+				if n:find("registerattack", 1, true) then
+					table.insert(registerAttackRemotes, obj)
+				elseif n:find("registerhit", 1, true) then
+					table.insert(registerHitRemotes, obj)
+				elseif n:find("shootgun", 1, true) then
+					table.insert(gunRemotes, obj)
+				end
+			end
+		end
+	end
+
 	function AttackEngine.ScanRemotes(force)
 		local now = os.clock()
 		if not force and (now - lastScanAt) < math.max(2, AttackConfig.RescanRemotesEvery or 2) then return end
 		lastScanAt = now
-		table.clear(attackRemotes); table.clear(hitRemotes); table.clear(gunRemotes)
-		local roots = { ReplicatedStorage:FindFirstChild("Modules"), ReplicatedStorage:FindFirstChild("Remotes") }
-		for _, root in ipairs(roots) do
-			if root then
-				for _, obj in ipairs(root:GetDescendants()) do
-					if obj:IsA("RemoteEvent") then
-						local n = string.lower(obj.Name)
-						if n:find("registerattack", 1, true) or n:find("attack", 1, true) then
-							table.insert(attackRemotes, obj)
-						elseif n:find("registerhit", 1, true) or n:find("hit", 1, true) then
-							table.insert(hitRemotes, obj)
-						elseif n:find("shootgun", 1, true) then
-							table.insert(gunRemotes, obj)
-						end
-					end
-				end
-			end
+		table.clear(registerAttackRemotes)
+		table.clear(registerHitRemotes)
+		table.clear(gunRemotes)
+
+		local net = ReplicatedStorage:FindFirstChild("Modules")
+		net = net and net:FindFirstChild("Net")
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+
+		CollectRemotesFrom(net)
+		CollectRemotesFrom(remotes)
+
+		if #registerAttackRemotes == 0 and #registerHitRemotes == 0 then
+			CollectRemotesFrom(ReplicatedStorage)
 		end
 	end
 
@@ -792,7 +802,8 @@ do
 				if humM and hrpM and humM.Health > 0 then
 					local d = hrpM.Position - originPos
 					if (d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= r2 then
-						table.insert(models, mob); table.insert(parts, hrpM)
+						table.insert(models, mob)
+						table.insert(parts, hrpM)
 						if #parts >= (AttackConfig.MaxHits or 32) then break end
 					end
 				end
@@ -801,34 +812,21 @@ do
 		return models, parts
 	end
 
-	local function TryVimClick(now)
-		if not VirtualInputManager or (now - lastVimAt) < 0.14 then return end
-		lastVimAt = now
-		local cam = workspace.CurrentCamera
-		local vp = cam and cam.ViewportSize or Vector2.new(640, 360)
-		local x, y = vp.X * 0.5, vp.Y * 0.5
-		pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-			VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-		end)
-	end
-
-	local function FireCombatBurst(tool, target, models, parts, dir, now)
+	local function FireCombatBurst(tool, target, models, parts, dir)
 		hitSeq += 1
 		local lc = FindLeftClickRemote(tool)
 		if lc then
 			pcall(function() lc:FireServer(dir, hitSeq) end)
 		end
 		pcall(function() tool:Activate() end)
-		TryVimClick(now)
 
-		for _, r in ipairs(attackRemotes) do
+		for _, r in ipairs(registerAttackRemotes) do
 			if r and r.Parent then pcall(function() r:FireServer(0) end) end
 		end
 		if target and #parts > 0 then
 			local extra = {}
 			for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
-			for _, r in ipairs(hitRemotes) do
+			for _, r in ipairs(registerHitRemotes) do
 				if r and r.Parent then pcall(function() r:FireServer(target, extra) end) end
 			end
 		end
@@ -851,7 +849,7 @@ do
 		local models, parts = CollectTargets(hrp.Position)
 		if #parts == 0 then table.insert(models, targetModel); table.insert(parts, targetRoot) end
 		local dir = (targetRoot.Position - hrp.Position).Magnitude > 0.001 and (targetRoot.Position - hrp.Position).Unit or hrp.CFrame.LookVector
-		FireCombatBurst(tool, targetRoot, models, parts, dir, now)
+		FireCombatBurst(tool, targetRoot, models, parts, dir)
 	end
 
 	function AttackEngine.Step()
@@ -882,7 +880,7 @@ do
 		if kind == "Fruit" then
 			if (now - lastFruitAt) < math.max(0.05, AttackConfig.FruitInterval or 0.06) then return end
 			lastFruitAt = now
-			FireCombatBurst(tool, target, models, parts, dir, now)
+			FireCombatBurst(tool, target, models, parts, dir)
 			return
 		end
 		if kind == "Gun" then
@@ -896,7 +894,7 @@ do
 		end
 		if (now - lastAttackAt) < math.max(0.05, AttackConfig.BurstInterval or 0.06) then return end
 		lastAttackAt = now
-		FireCombatBurst(tool, target, models, parts, dir, now)
+		FireCombatBurst(tool, target, models, parts, dir)
 	end
 
 	local function OnTick()
@@ -1314,7 +1312,7 @@ local function CanRunAutoPirate()
 	return hrp and (hrp.Position - CASTLE_POS).Magnitude < 2500
 end
 
--- Auto Yama (giữ nguyên flow gốc của bạn, không ép TravelToSea)
+-- Auto Yama (Sea 3): săn đủ 30 Elite rồi lấy kiếm
 local ELITES = { "Diablo", "Deandre", "Urban" }
 local yamaTaskRunning = false
 
@@ -1383,7 +1381,7 @@ local function RunAutoYamaLoop()
 				while Config.AutoYamaHop and model.Parent and hum.Health > 0 and root.Parent do
 					local dt = RunService.Heartbeat:Wait()
 					questStatusLabel = "Đánh " .. model.Name .. " (" .. math.floor(hum.Health) .. ")"; SetTopBarText(questStatusLabel)
-					StepGlideToPos(root.Position + Vector3.new(0, Config.HoverHeight, 0), questStatusLabel, dt)
+					StepGlideToPos(root.Position + Vector3.new(0, 8, 0), questStatusLabel, dt)
 					EnableArmamentHaki()
 					AttackEngine.AttackModel(model, root, Config.Range)
 				end
@@ -1398,7 +1396,7 @@ local function RunAutoYamaLoop()
 	yamaTaskRunning = false
 end
 
--- Auto Tushita (giữ nguyên flow gốc của bạn, không ép TravelToSea)
+-- Auto Tushita (Sea 3): mở cửa, thắp 5 đuốc, hạ Longma
 local tushitaTaskRunning = false
 
 local function HoldHolyTorch()
@@ -1462,7 +1460,7 @@ local function RunAutoTushitaLoop()
 					while Config.AutoTushitaHop and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
 						local dt = RunService.Heartbeat:Wait()
 						questStatusLabel = "Đánh Longma (" .. math.floor(hum.Health) .. ")"; SetTopBarText(questStatusLabel)
-						StepGlideToPos(hrpBoss.Position + Vector3.new(0, Config.HoverHeight, 0), questStatusLabel, dt)
+						StepGlideToPos(hrpBoss.Position + Vector3.new(0, 8, 0), questStatusLabel, dt)
 						EnableArmamentHaki()
 						AttackEngine.AttackModel(model, hrpBoss, Config.Range)
 					end
