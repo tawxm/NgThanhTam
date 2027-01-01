@@ -18,7 +18,7 @@ print("[tawxm] Step 1: Services OK")
 local ConfigFile = "tawxm_config.json"
 local FOUR_HOURS = 4 * 3600
 local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
-local CASTLE_RADIUS = 1000
+local CASTLE_RADIUS = 1800
 local CAKE_PRINCE_DOUGH_POS = Vector3.new(-2134.81, 70.46, -12400.38)
 local CAKE_QUEEN_SLEIGH_DIST = 420
 local CAKE_QUEEN_TWEEN_DIRECT_DIST = 260
@@ -461,14 +461,20 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 		return false
 	end
 	if bossName == "Cake Queen" then
-		if not bossAlive or not targetPos then return false end
+		if not bossAlive or not targetPos then
+			cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
+			return false
+		end
 		local distToBoss = (hrp.Position - targetPos).Magnitude
-		if distToBoss <= CAKE_QUEEN_TWEEN_DIRECT_DIST then return false end
+		if distToBoss <= CAKE_QUEEN_SLEIGH_DIST or distToBoss <= CAKE_QUEEN_TWEEN_DIRECT_DIST then
+			cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
+			return false
+		end
 		if cakeQueenSleighCalled and (now < cakeQueenCutsceneUntil or IsCutsceneActive()) then
 			questStatusLabel = "Cutscene " .. tostring(math.max(0, math.ceil(cakeQueenCutsceneUntil - now))) .. "s"
 			SetTopBarText(questStatusLabel); return true
 		end
-		if distToBoss > CAKE_QUEEN_SLEIGH_DIST and not cakeQueenSleighCalled then
+		if not cakeQueenSleighCalled and not IsCutsceneActive() then
 			cakeQueenSleighCalled = true; cakeQueenCutsceneUntil = now + CAKE_QUEEN_CUTSCENE_WAIT
 			local sleigh = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("ChristmasSleigh")
 			if sleigh and sleigh:IsA("RemoteEvent") then pcall(function() sleigh:FireServer("Call") end) end
@@ -1309,7 +1315,7 @@ local function CanRunAutoPirate()
 	local sea = GetCurrentSea()
 	if sea == "Sea 3" or sea == "Unknown Sea" or IsRaidActive() then return true end
 	local _, _, hrp = GetCharState()
-	return hrp and (hrp.Position - CASTLE_POS).Magnitude < 2500
+	return hrp and (hrp.Position - CASTLE_POS).Magnitude < 3200
 end
 
 -- Auto Yama (Sea 3): săn đủ 30 Elite rồi lấy kiếm
@@ -1596,7 +1602,7 @@ else
 			Title = "Hop Target", Values = HopTargets, Multi = false, Default = Config.HopTarget,
 			Callback = function(v)
 				Config.HopTarget = v
-				lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false
+				lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
 				checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0
 				SaveConfig()
 			end,
@@ -1623,7 +1629,7 @@ else
 			Title = "Auto Farm Target", Default = Config.AutoFarmTarget,
 			Callback = function(v)
 				Config.AutoFarmTarget = (v == true)
-				if not Config.AutoFarmTarget then lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false end
+				if not Config.AutoFarmTarget then lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0 end
 				SaveConfig()
 			end,
 		})
@@ -1807,21 +1813,28 @@ RunService.Heartbeat:Connect(function(dt)
 		if GetCurrentSea() ~= "Sea 3" and GetCurrentSea() ~= "Unknown Sea" then TravelToSea("Sea 3"); return end
 		if StepExitCursedShipIfNeeded(dt) then return end
 		StepAutoPullLever(dt)
-	elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
-		local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
-		if not isCursedCaptain and StepExitCursedShipIfNeeded(dt) then return end
-		local bossPart, isBossAlive = FindLiveBoss(Config.HopTarget)
-		if isBossAlive and IsModelAlive(bossPart) then lockedBossPart = bossPart; StepFollowTarget(lockedBossPart, "Fight Boss " .. tostring(Config.HopTarget), dt)
-		else lockedBossPart = nil end
-	elseif Config.AutoPirate and CanRunAutoPirate() then
-		if StepExitCursedShipIfNeeded(dt) then return end
-		local count, raidPart, raidName = GetCastleRaidStatus()
-		if count > 0 and IsModelAlive(raidPart) then StepFollowTarget(raidPart, "Fight " .. tostring(raidName or "Raid castle"), dt) end
-	elseif Config.AutoBuyHakiColor and IsHakiColorTarget(Config.HopTarget) then
-		if StepExitCursedShipIfNeeded(dt) then return end
-		StepAutoBuyHakiColor(dt)
 	else
-		lockedBossPart, activeBuyLabel = nil, nil
+		local raidCount, raidPart, raidName = GetCastleRaidStatus()
+		if Config.AutoPirate and raidCount > 0 and IsModelAlive(raidPart) and CanRunAutoPirate() then
+			if StepExitCursedShipIfNeeded(dt) then return end
+			StepFollowTarget(raidPart, "Fight " .. tostring(raidName or "Raid castle"), dt)
+		elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
+			local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
+			if not isCursedCaptain and StepExitCursedShipIfNeeded(dt) then return end
+			local bossPart, isBossAlive = FindLiveBoss(Config.HopTarget)
+			if isBossAlive and IsModelAlive(bossPart) then
+				lockedBossPart = bossPart
+				StepFollowTarget(lockedBossPart, "Fight Boss " .. tostring(Config.HopTarget), dt)
+			else
+				lockedBossPart = nil
+				cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
+			end
+		elseif Config.AutoBuyHakiColor and IsHakiColorTarget(Config.HopTarget) then
+			if StepExitCursedShipIfNeeded(dt) then return end
+			StepAutoBuyHakiColor(dt)
+		else
+			lockedBossPart, activeBuyLabel = nil, nil
+		end
 	end
 	pcall(StepDoubleDamage)
 end)
