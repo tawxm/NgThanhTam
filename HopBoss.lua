@@ -22,7 +22,7 @@ local CASTLE_RADIUS = 1000
 local CAKE_PRINCE_DOUGH_POS = Vector3.new(-2134.81, 70.46, -12400.38)
 local CAKE_QUEEN_SLEIGH_DIST = 420
 local CAKE_QUEEN_TWEEN_DIRECT_DIST = 260
-local CAKE_QUEEN_CUTSCENE_WAIT = 8
+local CAKE_QUEEN_CUTSCENE_WAIT = 12
 local CURSED_SHIP_ENTER_POS = Vector3.new(-6501.80, 85.01, -123.81)
 local CURSED_SHIP_EXIT_POS = Vector3.new(921.78, 125.54, 32843.11)
 local BLUE_GEAR_MESH_ID = "10153114969"
@@ -104,6 +104,7 @@ local HopTargets = {
 local HakiColorTargets = { ["Pure Red"] = true, ["Snow White"] = true, ["Winter Sky"] = true }
 local EventTargets = { ["FullMoon"] = true, ["NearFullMoon"] = true, ["Mirage"] = true, ["Raid Castle"] = true, ["Near4Hours"] = true }
 
+-- Tách riêng Cake Prince và Cake Queen (2 boss khác nhau)
 local ApiTargetAliases = {
 	["NearFullMoon"] = { "FullMoon", "NearFullMoon" },
 	["FullMoon"] = { "FullMoon" },
@@ -113,9 +114,9 @@ local ApiTargetAliases = {
 	["Pure Red"] = { "Pure Red", "PureRed", "Haki Color", "Aura Color" },
 	["Snow White"] = { "Snow White", "SnowWhite", "Haki Color", "Aura Color" },
 	["Winter Sky"] = { "Winter Sky", "WinterSky", "Haki Color", "Aura Color" },
-	["Cake Prince"] = { "Cake Prince", "Cake Queen", "Dough King" },
-	["Cake Queen"] = { "Cake Queen", "Cake Prince", "Dough King" },
-	["Dough King"] = { "Dough King", "Cake Prince" },
+	["Cake Prince"] = { "Cake Prince" },
+	["Cake Queen"] = { "Cake Queen" },
+	["Dough King"] = { "Dough King" },
 	["Tyrant of the Skies"] = { "Tyrant of the Skies", "Tyrant", "Tiki Boss" },
 	["Soul Reaper"] = { "Soul Reaper", "Reaper", "Hallow Scythe" },
 	["Darkbeard"] = { "Darkbeard", "Blackbeard" },
@@ -132,7 +133,6 @@ end
 BossTargets["rip_indra"] = true
 BossSeaMap["rip_indra"] = "Sea 3"
 
-local CakeBossTargets = { ["Cake Prince"] = true, ["Cake Queen"] = true, ["Dough King"] = true }
 local SeaByPlaceId = { [2753915549] = "Sea 1", [4442272183] = "Sea 2", [7449423635] = "Sea 3" }
 local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelDressrosa" }, ["Sea 3"] = { "TravelZou" } }
 
@@ -444,7 +444,7 @@ local function IsCutsceneActive()
 	return cam and cam.CameraType == Enum.CameraType.Scriptable
 end
 
--- Cake Queen: gọi sleigh ngay, không chờ 30s
+-- Cake Prince: domain TP; Cake Queen: chỉ gọi sleigh khi ở xa (> CAKE_QUEEN_SLEIGH_DIST), ở gần không gọi
 local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 	local _, _, hrp = GetCharState()
 	if not hrp then return false end
@@ -472,7 +472,7 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 			cakeQueenSleighCalled = true; cakeQueenCutsceneUntil = now + CAKE_QUEEN_CUTSCENE_WAIT
 			local sleigh = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("ChristmasSleigh")
 			if sleigh and sleigh:IsA("RemoteEvent") then pcall(function() sleigh:FireServer("Call") end) end
-			questStatusLabel = "Sleigh called (8s)"; SetTopBarText(questStatusLabel); return true
+			questStatusLabel = "Sleigh called (12s)"; SetTopBarText(questStatusLabel); return true
 		end
 	end
 	return false
@@ -679,7 +679,6 @@ local function IsFarmingActive()
 	return Config.AutoFarmTarget or Config.AutoPirate or Config.AutoYamaHop or Config.AutoTushitaHop or Config.AutoPullLever
 end
 
--- AttackEngine (đã bỏ VirtualInputManager; dùng RegisterAttack / RegisterHit + LeftClickRemote + Activate)
 local AttackConfig = {
 	Enabled = Config.FastAttack,
 	WeaponType = Config.WeaponType,
@@ -1161,7 +1160,8 @@ local function EntryMatchesTarget(entryName, targetName, apiName)
 	local e, t, a = string.lower(entryName or ""), string.lower(targetName or ""), string.lower(apiName or "")
 	if e == "" or e == a or e == t or (a ~= "" and e:find(a, 1, true)) then return true end
 	if IsHakiColorTarget(targetName) then return e:find(t, 1, true) or e:find("haki", 1, true) or e:find("aura", 1, true) or e:find("color", 1, true) end
-	if CakeBossTargets[targetName] then return e:find("cake", 1, true) or e:find("dough", 1, true) end
+	if targetName == "Cake Prince" or targetName == "Dough King" then return e:find("cake prince", 1, true) or e:find("dough", 1, true) end
+	if targetName == "Cake Queen" then return e:find("cake queen", 1, true) end
 	if t:find("indra", 1, true) or a:find("indra", 1, true) then return e:find("indra", 1, true) end
 	if t:find("tyrant", 1, true) then return e:find("tyrant", 1, true) or e:find("tiki", 1, true) end
 	if t:find("reaper", 1, true) then return e:find("reaper", 1, true) or e:find("soul", 1, true) end
