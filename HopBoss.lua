@@ -104,12 +104,21 @@ local EventTargets = {
 }
 
 local ApiTargetAliases = {
-	["NearFullMoon"] = { "FullMoon" },
+	["NearFullMoon"] = { "FullMoon", "NearFullMoon" },
+	["FullMoon"] = { "FullMoon" },
+	["Mirage"] = { "Mirage", "MysticIsland", "Mirage Island" },
+	["Raid Castle"] = { "Raid Castle", "Castle Raid", "Pirate Raid", "RaidCastle" },
+	["Near4Hours"] = { "Near4Hours", "4Hours", "Chalice", "Fist" },
 	["Pure Red"] = { "Pure Red", "PureRed", "Haki Color", "Aura Color" },
 	["Snow White"] = { "Snow White", "SnowWhite", "Haki Color", "Aura Color" },
 	["Winter Sky"] = { "Winter Sky", "WinterSky", "Haki Color", "Aura Color" },
-	["Cake Prince"] = { "Cake Prince", "Cake Queen" },
-	["Cake Queen"] = { "Cake Queen", "Cake Prince" },
+	["Cake Prince"] = { "Cake Prince", "Cake Queen", "Dough King" },
+	["Cake Queen"] = { "Cake Queen", "Cake Prince", "Dough King" },
+	["Dough King"] = { "Dough King", "Cake Prince" },
+	["Tyrant of the Skies"] = { "Tyrant of the Skies", "Tyrant", "Tiki Boss" },
+	["Soul Reaper"] = { "Soul Reaper", "Reaper", "Hallow Scythe" },
+	["Darkbeard"] = { "Darkbeard", "Blackbeard" },
+	["Cursed Captain"] = { "Cursed Captain", "CursedShip", "Cursed Ship" },
 	["rip_indra"] = { "rip_indra", "rip_indra True Form", "Rip Indra" },
 	["rip_indra True Form"] = { "rip_indra True Form", "rip_indra", "Rip Indra" },
 }
@@ -1189,43 +1198,133 @@ local function CheckBossSeaMismatch(targetName, immediate)
 	return false
 end
 
+local function NormalizeServerEntry(s)
+	if type(s) ~= "table" then return nil end
+	local jobId = s.jobid or s.jobId or s.id or s.guid
+	if type(jobId) ~= "string" or jobId == "" or jobId == game.JobId then return nil end
+	local placeId = tonumber(s.placeid or s.placeId or s.rootPlaceId)
+	local playersCount = tonumber(s.Players or s.players or s.playing)
+	local maxPlayers = tonumber(s.maxPlayers or s.maxplayer) or 12
+	local entryName = tostring(s.name or s.boss or s.target or s.event or "")
+	return {
+		jobId = jobId,
+		placeId = placeId,
+		players = playersCount,
+		maxPlayers = maxPlayers,
+		name = entryName,
+	}
+end
+
+local function EntryMatchesTarget(entryName, targetName, apiName)
+	local e = string.lower(entryName or "")
+	local t = string.lower(targetName or "")
+	local a = string.lower(apiName or "")
+	if e == "" then return true end
+	if e == a or e == t then return true end
+	if a ~= "" and e:find(a, 1, true) then return true end
+
+	if IsHakiColorTarget(targetName) then
+		return e:find(t, 1, true) or e:find("haki", 1, true) or e:find("aura", 1, true) or e:find("color", 1, true)
+	end
+	if CakeBossTargets[targetName] then
+		return e:find("cake", 1, true) or e:find("dough", 1, true)
+	end
+	if t:find("indra", 1, true) or a:find("indra", 1, true) then
+		return e:find("indra", 1, true)
+	end
+	if t:find("tyrant", 1, true) then
+		return e:find("tyrant", 1, true) or e:find("tiki", 1, true)
+	end
+	if t:find("reaper", 1, true) then
+		return e:find("reaper", 1, true) or e:find("soul", 1, true)
+	end
+	if t:find("darkbeard", 1, true) then
+		return e:find("darkbeard", 1, true) or e:find("beard", 1, true)
+	end
+	if t:find("cursed", 1, true) then
+		return e:find("cursed", 1, true) or e:find("ship", 1, true)
+	end
+	if t:find("raid", 1, true) then
+		return e:find("raid", 1, true) or e:find("castle", 1, true) or e:find("pirate", 1, true)
+	end
+	if t:find("moon", 1, true) then
+		return e:find("moon", 1, true)
+	end
+	if t:find("4hours", 1, true) or t:find("chalice", 1, true) then
+		return e:find("4h", 1, true) or e:find("hour", 1, true) or e:find("chalice", 1, true) or e:find("fist", 1, true)
+	end
+	return false
+end
+
+local function FetchRobloxFallbackServer()
+	local cursor = ""
+	for _ = 1, 2 do
+		local url = string.format(
+			"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
+			game.PlaceId,
+			cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+		)
+		local okGet, raw = pcall(function() return game:HttpGet(url) end)
+		if not okGet or type(raw) ~= "string" or raw == "" then break end
+		local okDec, data = pcall(function() return HttpService:JSONDecode(raw) end)
+		if not okDec or type(data) ~= "table" or type(data.data) ~= "table" then break end
+
+		for _, s in ipairs(data.data) do
+			local id = s.id
+			local playing = tonumber(s.playing) or 12
+			local maxPlayers = tonumber(s.maxPlayers) or 12
+			if type(id) == "string" and id ~= game.JobId and playing < maxPlayers and not tried[id] then
+				return id
+			end
+		end
+		cursor = type(data.nextPageCursor) == "string" and data.nextPageCursor or ""
+		if cursor == "" then break end
+	end
+	return nil
+end
+
 local function FetchServer(targetName, forceFresh)
 	local aliases = ApiTargetAliases[targetName] or { targetName }
+	local candidates = {}
+
 	for _, apiName in ipairs(aliases) do
 		local url = "https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode(apiName)
-		if forceFresh then url = url .. "&_t=" .. tostring(math.floor(os.clock())) .. "_" .. tostring(math.random(100, 999)) end
+		if forceFresh then
+			url = url .. "&_t=" .. tostring(math.floor(os.clock())) .. "_" .. tostring(math.random(100, 999))
+		end
 		local okGet, raw = pcall(function() return game:HttpGet(url) end)
 		if okGet and type(raw) == "string" and raw ~= "" then
 			local okDec, result = pcall(function() return HttpService:JSONDecode(raw) end)
-			if okDec and type(result) == "table" and type(result.data) == "table" then
-				for _, s in ipairs(result.data) do
-					local placeId = tonumber(s.placeid or s.placeId)
-					local jobId = s.jobid or s.jobId
-					local playersCount = tonumber(s.Players or s.players) or 11
-					local entryName = tostring(s.name or "")
-					local matchesName = (entryName == apiName)
-						or (IsHakiColorTarget(targetName) and (
-							entryName:lower():find(targetName:lower(), 1, true)
-							or entryName:lower():find("haki", 1, true)
-							or entryName:lower():find("aura", 1, true)
-						))
-						or (CakeBossTargets[targetName] and (
-							entryName:lower():find("cake", 1, true)
-							or entryName:lower():find("dough king", 1, true)
-						))
-						or ((targetName:lower():find("indra", 1, true) or apiName:lower():find("indra", 1, true)) and (
-							entryName:lower():find("rip_indra", 1, true)
-							or entryName:lower():find("rip indra", 1, true)
-						))
-					if matchesName and (not placeId or placeId == game.PlaceId) and playersCount < 12
-						and jobId and jobId ~= game.JobId and not tried[jobId] then
-						return jobId
+			local list = (okDec and type(result) == "table") and (type(result.data) == "table" and result.data or result) or nil
+			if type(list) == "table" then
+				for _, rawEntry in ipairs(list) do
+					local s = NormalizeServerEntry(rawEntry)
+					if s then
+						local samePlace = (not s.placeId) or (s.placeId == 0) or (s.placeId == game.PlaceId)
+						local notFull = (not s.players) or (s.players < s.maxPlayers)
+						if samePlace and notFull and EntryMatchesTarget(s.name, targetName, apiName) then
+							table.insert(candidates, s.jobId)
+						end
 					end
 				end
 			end
 		end
 	end
-	return nil
+
+	for _, jobId in ipairs(candidates) do
+		if not tried[jobId] then
+			return jobId
+		end
+	end
+
+	if #candidates > 0 then
+		for _, jobId in ipairs(candidates) do
+			tried[jobId] = nil
+		end
+		return candidates[1]
+	end
+
+	return FetchRobloxFallbackServer()
 end
 
 local function SkipFailedJobAndHop(reason)
