@@ -439,8 +439,7 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 		hrp.AssemblyAngularVelocity = Vector3.zero
 		local delta = portal.Pos - hrp.Position
 		local maxStep = Config.GlideSpeed * realDt
-		local nextPos = distToPortal > maxStep and (hrp.Position + delta.Unit * maxStep) or portal.Pos
-		hrp.CFrame = CFrame.lookAt(nextPos, portal.Pos)
+		hrp.CFrame = CFrame.lookAt(distToPortal > maxStep and (hrp.Position + delta.Unit * maxStep) or portal.Pos, portal.Pos)
 		return true
 	end
 	local now = os.clock()
@@ -703,8 +702,6 @@ end
 
 print("[tawxm] Step 3: HUD OK")
 
-local toolClassCache = setmetatable({}, { __mode = "k" })
-local fruitRemoteCache = setmetatable({}, { __mode = "k" })
 local FRUIT_KW = { "fruit", "kitsune", "leopard", "dough", "dragon", "buddha", "magma", "light", "ice", "flame", "quake", "venom", "shadow", "control", "spirit", "mammoth", "trex", "portal", "rumble", "sound", "blizzard", "gas", "yeti", "gravity", "phoenix" }
 local GUN_KW = { "gun", "rifle", "pistol", "bow", "musket", "kabucha", "guitar", "slingshot", "flintlock", "cannon", "acidum", "serpent" }
 local SWORD_KW = { "sword", "katana", "blade", "cutlass", "sabre", "saber", "cdk", "ttk", "yama", "tushita", "rengoku", "spikey", "buddy", "midnight", "anchor", "hallow", "pole", "bisento", "scythe", "trident", "jitte", "shark saw", "fox lamp", "canvander", "wando", "shisui", "saddi" }
@@ -718,41 +715,31 @@ local function HasAny(s, list)
 end
 
 local function FindLeftClickRemote(tool)
-	if IsAlive(tool) and tool:IsA("Tool") then
-		local c = fruitRemoteCache[tool]
-		if IsAlive(c) and c:IsA("RemoteEvent") then return c end
-		local direct = tool:FindFirstChild("LeftClickRemote")
-		if direct and direct:IsA("RemoteEvent") then fruitRemoteCache[tool] = direct; return direct end
-		for _, d in ipairs(tool:GetDescendants()) do
-			if d:IsA("RemoteEvent") and string.lower(d.Name):find("leftclick", 1, true) then fruitRemoteCache[tool] = d; return d end
-		end
+	if not IsAlive(tool) or not tool:IsA("Tool") then return nil end
+	local direct = tool:FindFirstChild("LeftClickRemote")
+	if direct and direct:IsA("RemoteEvent") then return direct end
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("RemoteEvent") and string.lower(d.Name):find("leftclick", 1, true) then return d end
 	end
 	return nil
 end
 
 local function ClassifyTool(tool)
-	if not IsAlive(tool) or not tool:IsA("Tool") then return "Melee" end
-	local cached = toolClassCache[tool]
-	if cached then return cached end
+	if not IsAlive(tool) or not tool:IsA("Tool") then return nil end
 	local tip = string.lower(tostring(tool.ToolTip or ""))
 	local name = string.lower(tostring(tool.Name or ""))
-	local kind
 	if tip ~= "" then
-		if tip:find("fruit", 1, true) then kind = "Fruit"
-		elseif tip:find("melee", 1, true) or tip:find("fighting", 1, true) then kind = "Melee"
-		elseif tip:find("sword", 1, true) then kind = "Sword"
-		elseif tip:find("gun", 1, true) then kind = "Gun" end
+		if tip:find("fruit", 1, true) then return "Fruit"
+		elseif tip:find("melee", 1, true) or tip:find("fighting", 1, true) then return "Melee"
+		elseif tip:find("sword", 1, true) then return "Sword"
+		elseif tip:find("gun", 1, true) then return "Gun" end
 	end
-	if not kind then
-		if HasAny(name, FRUIT_KW) then kind = "Fruit"
-		elseif HasAny(name, GUN_KW) then kind = "Gun"
-		elseif HasAny(name, SWORD_KW) then kind = "Sword"
-		elseif HasAny(name, MELEE_KW) then kind = "Melee"
-		elseif FindLeftClickRemote(tool) then kind = "Fruit"
-		else kind = "Melee" end
-	end
-	toolClassCache[tool] = kind
-	return kind
+	if HasAny(name, FRUIT_KW) then return "Fruit" end
+	if HasAny(name, GUN_KW) then return "Gun" end
+	if HasAny(name, SWORD_KW) then return "Sword" end
+	if HasAny(name, MELEE_KW) then return "Melee" end
+	if FindLeftClickRemote(tool) then return "Fruit" end
+	return "Melee"
 end
 
 local function FindTool(wantedType)
@@ -807,203 +794,123 @@ local function StageFruitEquipped(fruitTool)
 	if commF then pcall(function() commF:InvokeServer("EquipFruit", fruitTool.Name) end) end
 end
 
-local AttackConfig = {
-	Enabled = true,
-	WeaponType = Config.WeaponType,
-	AutoEquipWhenFarming = false,
-	IsFarmingGetter = function()
-		return Config.AutoFarmTarget or Config.AutoPirate or Config.AutoYamaHop or Config.AutoTushitaHop
-	end,
-	BurstInterval = Config.BurstInterval or 0.008,
-	FruitInterval = Config.FruitInterval or 0.008,
-	GunInterval = Config.GunInterval or 0.012,
-	GunReloadWait = 0.15,
-	Range = Config.Range or 185,
-	MaxHits = Config.MaxHits or 32,
-	RescanRemotesEvery = 2.0,
-	UseRenderStepped = false,
-	AutoMastery = false,
-	MasterySlot = "Z",
-	MasteryCooldown = 1.2,
-	MasteryHealthPercent = 30,
-	DebugGun = false,
+-- FAST ATTACK MỚI (BUNG HẾT, KHÔNG TỐI ƯU / KHÔNG CACHE)
+local FastAttackState = {
+	lastMeleeAt = 0,
+	lastFruitAt = 0,
+	lastGunAt = 0,
 }
 
-local AttackEngine = {}
-local aeRemAttack, aeRemHit, aeRemShootGun = nil, nil, nil
-local aeLastScanAt, aeLastBurstAt, aeLastFruitAt, aeLastGunAt, aeGunReloadUntil, aeLastGunLogAt, aeLastSkillAt = 0, 0, 0, 0, 0, 0, 0
-
-local function AE_GetRootPart(model)
-	if not IsAlive(model) then return nil end
-	return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("Head") or model.PrimaryPart
-end
-
-local function AE_LogGun(msg)
-	if not AttackConfig.DebugGun then return end
-	local now = os.clock()
-	if (now - aeLastGunLogAt) < 1.2 then return end
-	aeLastGunLogAt = now
-	pcall(print, "[AttackEngine-Gun]", msg)
-end
-
-function AttackEngine.ClassifyTool(tool)
-	if not IsAlive(tool) then return "Melee" end
-	local s = string.lower(tostring(tool.ToolTip or "") .. " " .. tostring(tool.Name or ""))
-	if s:find("kitsune", 1, true) or s:find("fruit", 1, true) or s:find("blox fruit", 1, true) or s:find("beast", 1, true) then return "Fruit" end
-	if s:find("gun", 1, true) or s:find("rifle", 1, true) or s:find("pistol", 1, true) or s:find("bow", 1, true) or s:find("musket", 1, true) then return "Gun" end
-	if s:find("sword", 1, true) or s:find("katana", 1, true) or s:find("blade", 1, true) or s:find("yama", 1, true) or s:find("tushita", 1, true) or s:find("cdk", 1, true) then return "Sword" end
-	if s:find("godhuman", 1, true) or s:find("sanguine", 1, true) or s:find("blood", 1, true) or s:find("huyết", 1, true) then return "Melee" end
-	return ClassifyTool(tool)
-end
-
-local function AE_ScanContainer(container)
-	if not container then return end
-	for _, obj in ipairs(container:GetDescendants()) do
+local function RawFindAttackRemotes()
+	local remAttack, remHit, remShootGun = nil, nil, nil
+	for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
 		if obj:IsA("RemoteEvent") then
 			local n = string.lower(obj.Name)
 			local p = string.lower(obj:GetFullName())
-			if n:find("registerattack", 1, true) then aeRemAttack = obj
-			elseif n:find("registerhit", 1, true) then aeRemHit = obj
-			elseif p:find("shootgunevent", 1, true) or n == "shootgun" then aeRemShootGun = obj end
+			if n:find("registerattack", 1, true) then
+				remAttack = obj
+			elseif n:find("registerhit", 1, true) then
+				remHit = obj
+			elseif p:find("shootgunevent", 1, true) or n == "shootgunevent" or n:find("shootgun", 1, true) then
+				remShootGun = obj
+			end
 		end
 	end
+	return remAttack, remHit, remShootGun
 end
 
-function AttackEngine.ScanRemotes(force)
-	local now = os.clock()
-	if not force and (now - aeLastScanAt) < AttackConfig.RescanRemotesEvery and (aeRemAttack or aeRemHit or aeRemShootGun) then return end
-	aeLastScanAt = now
-	local net = ReplicatedStorage:FindFirstChild("Modules")
-	net = net and net:FindFirstChild("Net")
-	AE_ScanContainer(net)
-	if not aeRemAttack or not aeRemHit then AE_ScanContainer(ReplicatedStorage:FindFirstChild("Remotes")) end
-end
-
-local function AE_ValidateGun(char, hum, hrp, tool, target, now)
-	if not char or not hum or not hrp or hum.Health <= 0 or hum.Sit then return false, "char_invalid" end
-	if not IsAlive(tool) or not tool:IsA("Tool") or tool.Parent ~= char then return false, "tool_not_equipped" end
-	if tool:GetAttribute("Reloading") == true or tool:GetAttribute("IsReloading") == true or tool:GetAttribute("Cooldown") == true then return false, "tool_busy" end
-	if not IsAlive(target) then return false, "no_target" end
-	local mHum = target.Parent and target.Parent:FindFirstChildOfClass("Humanoid")
-	if not mHum or mHum.Health <= 0 then return false, "target_dead" end
-	if (target.Position - hrp.Position).Magnitude > AttackConfig.Range then return false, "out_of_range" end
-	if now < aeGunReloadUntil then return false, "reload_wait" end
-	return true, nil
-end
-
-local function AE_CollectTargets(originPos)
+local function RawCollectTargets(originPos, maxRange, maxHits)
 	local models, parts = {}, {}
 	local enemies = workspace:FindFirstChild("Enemies")
-	if not IsAlive(enemies) then return models, parts end
-	local r2 = AttackConfig.Range * AttackConfig.Range
+	if not enemies then return models, parts end
 	for _, mob in ipairs(enemies:GetChildren()) do
 		if mob:IsA("Model") then
-			local humM, hrpM = mob:FindFirstChildOfClass("Humanoid"), AE_GetRootPart(mob)
-			if humM and hrpM and humM.Health > 0 then
-				local d = hrpM.Position - originPos
-				if (d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= r2 then
-					table.insert(models, mob); table.insert(parts, hrpM)
-					if #parts >= AttackConfig.MaxHits then break end
-				end
+			local hum = mob:FindFirstChildOfClass("Humanoid")
+			local hrp = GetHRP(mob)
+			if hum and hrp and hum.Health > 0 and (hrp.Position - originPos).Magnitude <= maxRange then
+				table.insert(models, mob)
+				table.insert(parts, hrp)
+				if #parts >= maxHits then break end
 			end
 		end
 	end
 	return models, parts
 end
 
-local function AE_TryMasterySkill(hum, tool, targetPos, now)
-	if not AttackConfig.AutoMastery or not IsAlive(tool) or not targetPos then return end
-	if (now - aeLastSkillAt) < AttackConfig.MasteryCooldown then return end
-	if not hum or hum.MaxHealth <= 0 or (hum.Health / hum.MaxHealth) * 100 < AttackConfig.MasteryHealthPercent then return end
-	aeLastSkillAt = now
-	local rem = ReplicatedStorage:FindFirstChild("Remotes")
-	local skillEv = rem and rem:FindFirstChild("SkillEvent")
-	if skillEv and skillEv:IsA("RemoteEvent") then pcall(function() skillEv:FireServer(AttackConfig.MasterySlot, targetPos) end) end
-end
-
-function AttackEngine.StepWithTool(forcedTool)
-	if not AttackConfig.Enabled then return end
-	local char, hum, hrp = GetCharState()
-	if not char or not hum or not hrp then return end
-	local tool = forcedTool or char:FindFirstChildOfClass("Tool")
-	if not IsAlive(tool) then return end
-	local kind = AttackEngine.ClassifyTool(tool)
-	local models, parts = AE_CollectTargets(hrp.Position)
+local function RawFireToolAttack(tool, models, parts, hrp)
+	if not tool or not tool:IsA("Tool") then return end
 	local now = os.clock()
+	local kind = ClassifyTool(tool) or "Melee"
 	local target = parts[1]
-	local dir = target and ((target.Position - hrp.Position).Magnitude > 0.001 and (target.Position - hrp.Position).Unit or Vector3.new(0, 0, 1)) or hrp.CFrame.LookVector
-	if target then AE_TryMasterySkill(hum, tool, target.Position, now) end
+	local dir = target
+		and ((target.Position - hrp.Position).Magnitude > 0.001 and (target.Position - hrp.Position).Unit or Vector3.new(0, 0, 1))
+		or hrp.CFrame.LookVector
+
+	local remAttack, remHit, remShootGun = RawFindAttackRemotes()
+	local lc = FindLeftClickRemote(tool)
 
 	if kind == "Fruit" then
-		if (now - aeLastFruitAt) < AttackConfig.FruitInterval then return end
-		aeLastFruitAt = now
-		local lc = FindLeftClickRemote(tool)
-		if IsAlive(lc) then
-			pcall(function() lc:FireServer(dir, 1); if target then lc:FireServer(target.Position) end end)
-		else
-			pcall(function() tool:Activate() end)
+		if (now - FastAttackState.lastFruitAt) < (Config.FruitInterval or 0.008) then return end
+		FastAttackState.lastFruitAt = now
+		if lc then
+			pcall(function() lc:FireServer(dir, 1) end)
+			if target then pcall(function() lc:FireServer(target.Position) end) end
 		end
+		pcall(function() tool:Activate() end)
 		return
 	end
-
-	if #parts == 0 then return end
-	AttackEngine.ScanRemotes(false)
 
 	if kind == "Gun" then
-		if (now - aeLastGunAt) < AttackConfig.GunInterval then return end
-		local okValid, reason = AE_ValidateGun(char, hum, hrp, tool, target, now)
-		if not okValid then AE_LogGun("Blocked: " .. tostring(reason)); return end
-		aeLastGunAt = now
-		local sent = false
-		if IsAlive(aeRemShootGun) then
-			sent = pcall(function() aeRemShootGun:FireServer(target.Position, parts); aeRemShootGun:FireServer(dir, 1) end)
+		if not target then return end
+		if (now - FastAttackState.lastGunAt) < (Config.GunInterval or 0.012) then return end
+		FastAttackState.lastGunAt = now
+		if remShootGun then
+			pcall(function() remShootGun:FireServer(target.Position, parts) end)
+			pcall(function() remShootGun:FireServer(dir, 1) end)
 		end
-		if not sent then pcall(function() tool:Activate() end) end
+		pcall(function() tool:Activate() end)
 		return
 	end
 
-	if (now - aeLastBurstAt) < AttackConfig.BurstInterval then return end
-	aeLastBurstAt = now
-	local sent = false
-	if IsAlive(aeRemAttack) then sent = pcall(function() aeRemAttack:FireServer(AttackConfig.BurstInterval) end) or sent end
-	if IsAlive(aeRemHit) and target then
+	if (now - FastAttackState.lastMeleeAt) < (Config.BurstInterval or 0.008) then return end
+	FastAttackState.lastMeleeAt = now
+	if lc then pcall(function() lc:FireServer(dir, 1) end) end
+	pcall(function() tool:Activate() end)
+	if remAttack then pcall(function() remAttack:FireServer(Config.BurstInterval or 0.008) end) end
+	if remHit and target then
 		local extra = {}
-		for i = 2, #parts do table.insert(extra, { models[i], parts[i] }) end
-		sent = pcall(function() aeRemHit:FireServer(target, extra) end) or sent
+		for i = 2, #parts do
+			table.insert(extra, { models[i], parts[i] })
+		end
+		pcall(function() remHit:FireServer(target, extra) end)
 	end
-	if not sent then
-		local lc = FindLeftClickRemote(tool)
-		if IsAlive(lc) then pcall(function() lc:FireServer(dir, 1) end) end
-	end
-end
-
-local function SyncAttackEngineConfig()
-	AttackConfig.Enabled = Config.FastAttack == true
-	AttackConfig.WeaponType = Config.WeaponType
-	AttackConfig.Range = Config.Range
-	AttackConfig.MaxHits = Config.MaxHits
-	AttackConfig.BurstInterval = Config.BurstInterval
-	AttackConfig.GunInterval = Config.GunInterval
-	AttackConfig.FruitInterval = Config.FruitInterval
 end
 
 local function AttackStep()
-	SyncAttackEngineConfig()
-	if not AttackConfig.Enabled then return end
+	if not Config.FastAttack then return end
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return end
+
+	local models, parts = RawCollectTargets(hrp.Position, Config.Range or 185, Config.MaxHits or 32)
 	if Config.DoubleDamage then
-		local melee, fruit = FindTool("Melee"), FindTool("Fruit")
-		if melee then EquipSpecificTool(melee); AttackEngine.StepWithTool(melee) end
-		if fruit then StageFruitEquipped(fruit); AttackEngine.StepWithTool(fruit) end
+		local melee = FindTool("Melee")
+		local fruit = FindTool("Fruit")
+		if melee then
+			EquipSpecificTool(melee)
+			RawFireToolAttack(melee, models, parts, hrp)
+		end
+		if fruit then
+			StageFruitEquipped(fruit)
+			RawFireToolAttack(fruit, models, parts, hrp)
+		end
 		return
 	end
-	local tool = EnsureWeaponEquipped()
-	if IsAlive(tool) then AttackEngine.StepWithTool(tool) end
-end
 
-AttackEngine.ScanRemotes(true)
-SyncAttackEngineConfig()
+	local tool = EnsureWeaponEquipped()
+	if tool then
+		RawFireToolAttack(tool, models, parts, hrp)
+	end
+end
 
 local lockedBossPart = nil
 local function IsBossTarget(name) return BossTargets[name] == true end
@@ -1557,7 +1464,7 @@ local function CreateFallbackUI()
 		b.MouseButton1Click:Connect(function() fn(b) end)
 	end
 	Btn("AutoFarm: OFF", 10, function(b) Config.AutoFarmTarget = not Config.AutoFarmTarget; b.Text = "AutoFarm: " .. (Config.AutoFarmTarget and "ON" or "OFF") end)
-	Btn("FastAttack: " .. (Config.FastAttack and "ON" or "OFF"), 44, function(b) Config.FastAttack = not Config.FastAttack; SyncAttackEngineConfig(); b.Text = "FastAttack: " .. (Config.FastAttack and "ON" or "OFF") end)
+	Btn("FastAttack: " .. (Config.FastAttack and "ON" or "OFF"), 44, function(b) Config.FastAttack = not Config.FastAttack; b.Text = "FastAttack: " .. (Config.FastAttack and "ON" or "OFF") end)
 	Btn("Hop Now", 78, function() task.spawn(function() HopToServer(Config.HopTarget, true) end) end)
 end
 
@@ -1614,9 +1521,9 @@ else
 		Tabs.Setting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = v; SaveConfig(); SyncAutoLoadQueue() end })
 		Tabs.Setting:AddInput("ScriptUrl", { Title = "Script URL", Default = Config.ScriptUrl, Placeholder = "https://...", Finished = true, Callback = function(v) Config.ScriptUrl = tostring(v or ""); SaveConfig(); SyncAutoLoadQueue() end })
 		Tabs.Setting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = v; SaveConfig() end })
-		Tabs.Setting:AddToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = v; SyncAttackEngineConfig(); SaveConfig() end })
+		Tabs.Setting:AddToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = v; SaveConfig() end })
 		Tabs.Setting:AddToggle("DoubleDamage", { Title = "Double Damage", Default = Config.DoubleDamage, Callback = function(v) Config.DoubleDamage = v; SaveConfig() end })
-		Tabs.Setting:AddDropdown("WeaponType", { Title = "Weapon", Values = { "Melee", "Sword", "Gun", "Fruit" }, Multi = false, Default = Config.WeaponType, Callback = function(v) Config.WeaponType = v; SyncAttackEngineConfig(); SaveConfig(); EnsureWeaponEquipped() end })
+		Tabs.Setting:AddDropdown("WeaponType", { Title = "Weapon", Values = { "Melee", "Sword", "Gun", "Fruit" }, Multi = false, Default = Config.WeaponType, Callback = function(v) Config.WeaponType = v; SaveConfig(); EnsureWeaponEquipped() end })
 		Tabs.Setting:AddSlider("GlideSpeed", { Title = "Glide Speed", Min = 60, Max = 250, Default = Config.GlideSpeed, Rounding = 0, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed; SaveConfig() end })
 
 		FluentWindow:SelectTab(1)
