@@ -36,8 +36,9 @@ local TUSHITA_TORCHES = {
 	Vector3.new(-13489, 332, -7925),
 }
 
-local ISLAND_PORTALS = {
-	{ Name = "Castle", Pos = Vector3.new(-5092.0, 314.5, -3155.0) },
+local ISLAND_CENTERS = {
+	{ Name = "SeaCastle", Pos = Vector3.new(-5060.4, 317.0, -3193.2) },
+	{ Name = "Tiki", Pos = Vector3.new(-16540.0, 55.0, 1050.0) },
 	{ Name = "Hydra", Pos = Vector3.new(5714.06, 19.27, 255.34) },
 	{ Name = "Turtle", Pos = Vector3.new(-12462.0, 374.0, -7552.0) },
 	{ Name = "Mansion", Pos = Vector3.new(-12550.0, 337.0, -7425.0) },
@@ -45,6 +46,21 @@ local ISLAND_PORTALS = {
 	{ Name = "SeaOfTreats", Pos = Vector3.new(-2095.0, 70.0, -12395.0) },
 	{ Name = "Cafe", Pos = Vector3.new(-382.0, 73.0, 290.0) },
 	{ Name = "Jungle", Pos = Vector3.new(-1249.0, 12.0, 342.0) },
+}
+
+-- Portal routes theo chiều đảo -> đảo (dùng requestEntrance đúng vector)
+local PORTAL_ROUTES = {
+	["Tiki->SeaCastle"] = { Name = "TikiToSeaCastle", From = Vector3.new(-16540.0, 55.0, 1050.0), Entrance = Vector3.new(-16540.0, 55.0, 1050.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["SeaCastle->Tiki"] = { Name = "SeaCastleToTiki", From = Vector3.new(-5092.0, 314.5, -3155.0), Entrance = Vector3.new(-5092.0, 314.5, -3155.0), Dest = Vector3.new(-16540.0, 55.0, 1050.0) },
+	["Hydra->SeaCastle"] = { Name = "HydraToSeaCastle", From = Vector3.new(5714.06, 19.27, 255.34), Entrance = Vector3.new(5714.06, 19.27, 255.34), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["Turtle->SeaCastle"] = { Name = "TurtleToSeaCastle", From = Vector3.new(-12462.0, 374.0, -7552.0), Entrance = Vector3.new(-12462.0, 374.0, -7552.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["Mansion->SeaCastle"] = { Name = "MansionToSeaCastle", From = Vector3.new(-12550.0, 337.0, -7425.0), Entrance = Vector3.new(-12550.0, 337.0, -7425.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["SeaOfTreats->SeaCastle"] = { Name = "SeaOfTreatsToSeaCastle", From = Vector3.new(-2095.0, 70.0, -12395.0), Entrance = Vector3.new(-2095.0, 70.0, -12395.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["Port->SeaCastle"] = { Name = "PortToSeaCastle", From = Vector3.new(-289.0, 43.0, 5580.0), Entrance = Vector3.new(-289.0, 43.0, 5580.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["Cafe->SeaCastle"] = { Name = "CafeToSeaCastle", From = Vector3.new(-382.0, 73.0, 290.0), Entrance = Vector3.new(-382.0, 73.0, 290.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["Jungle->SeaCastle"] = { Name = "JungleToSeaCastle", From = Vector3.new(-1249.0, 12.0, 342.0), Entrance = Vector3.new(-1249.0, 12.0, 342.0), Dest = Vector3.new(-5092.0, 314.5, -3155.0) },
+	["SeaCastle->SeaOfTreats"] = { Name = "SeaCastleToSeaOfTreats", From = Vector3.new(-5092.0, 314.5, -3155.0), Entrance = Vector3.new(-5092.0, 314.5, -3155.0), Dest = Vector3.new(-2095.0, 70.0, -12395.0) },
+	["SeaCastle->Hydra"] = { Name = "SeaCastleToHydra", From = Vector3.new(-5092.0, 314.5, -3155.0), Entrance = Vector3.new(-5092.0, 314.5, -3155.0), Dest = Vector3.new(5714.06, 19.27, 255.34) },
 }
 
 local Config = {
@@ -397,16 +413,28 @@ local function TeleportDirectToPos(pos, lookAtPos)
 	return true
 end
 
-local function FindNearestIslandPortal(fromPos, targetPos)
-	local bestPortal, bestTargetDist = nil, math.huge
-	for _, p in ipairs(ISLAND_PORTALS) do
-		local dTarget = (p.Pos - targetPos).Magnitude
-		local dSelf = (p.Pos - fromPos).Magnitude
-		if dTarget < bestTargetDist and (dTarget + 350) < (fromPos - targetPos).Magnitude and dSelf > 120 then
-			bestTargetDist = dTarget; bestPortal = p
-		end
+local function FindNearestIslandName(pos)
+	local bestName, bestDist = nil, math.huge
+	for _, isl in ipairs(ISLAND_CENTERS) do
+		local d = (isl.Pos - pos).Magnitude
+		if d < bestDist then bestDist = d; bestName = isl.Name end
 	end
-	return bestPortal
+	return bestName, bestDist
+end
+
+local function FindPortalRoute(fromPos, targetPos)
+	local fromIsland = FindNearestIslandName(fromPos)
+	local toIsland = FindNearestIslandName(targetPos)
+	if not fromIsland or not toIsland or fromIsland == toIsland then return nil end
+	local directKey = fromIsland .. "->" .. toIsland
+	if PORTAL_ROUTES[directKey] then return PORTAL_ROUTES[directKey] end
+	if toIsland == "SeaCastle" then
+		return PORTAL_ROUTES[fromIsland .. "->SeaCastle"]
+	end
+	if fromIsland == "SeaCastle" then
+		return PORTAL_ROUTES["SeaCastle->" .. toIsland]
+	end
+	return nil
 end
 
 local lastPortalUseAt = 0
@@ -415,25 +443,28 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 	local _, _, hrp = GetCharState()
 	if not hrp then return false end
 	if (hrp.Position - targetPos).Magnitude < Config.PortalMinDist then return false end
-	local portal = FindNearestIslandPortal(hrp.Position, targetPos)
-	if not portal then return false end
-	local distToPortal = (hrp.Position - portal.Pos).Magnitude
-	if distToPortal > 14 then
+	local route = FindPortalRoute(hrp.Position, targetPos)
+	if not route then return false end
+	if (route.Dest - targetPos).Magnitude + 400 >= (hrp.Position - targetPos).Magnitude then return false end
+
+	local distToPortal = (hrp.Position - route.Entrance).Magnitude
+	if distToPortal > 16 then
 		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-		questStatusLabel = (label or "Portal") .. " -> " .. portal.Name; SetTopBarStatus(questStatusLabel, 5)
+		questStatusLabel = (label or "Portal") .. " -> " .. route.Name; SetTopBarStatus(questStatusLabel, 5)
 		SetNoClipCached()
 		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
-		local delta = portal.Pos - hrp.Position
-		local nextPos = distToPortal > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or portal.Pos
-		hrp.CFrame = CFrame.lookAt(nextPos, portal.Pos)
+		local delta = route.Entrance - hrp.Position
+		local nextPos = distToPortal > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or route.Entrance
+		hrp.CFrame = CFrame.lookAt(nextPos, route.Entrance)
 		return true
 	end
+
 	local now = os.clock()
-	if (now - lastPortalUseAt) >= 4.0 then
+	if (now - lastPortalUseAt) >= 2.5 then
 		lastPortalUseAt = now
-		InvokeCommF("requestEntrance", portal.Pos)
+		InvokeCommF("requestEntrance", route.Entrance)
 	end
-	questStatusLabel = "Using portal " .. portal.Name; SetTopBarStatus(questStatusLabel, 5)
+	questStatusLabel = "Using " .. route.Name; SetTopBarStatus(questStatusLabel, 5)
 	return true
 end
 
@@ -1633,7 +1664,7 @@ else
 			end,
 		})
 
-		-- Manual Hop Tab
+		-- Manual Hop Tab (no Refresh button under Target)
 		local manualServerMap = {}
 		local selectedManualLabel = nil
 		local ServerDropdown = nil
@@ -1673,12 +1704,6 @@ else
 			Callback = function(v)
 				Config.ManualTarget = v
 				SaveConfig()
-			end,
-		})
-		Tabs.ManualHop:AddButton({
-			Title = "Refresh",
-			Callback = function()
-				task.spawn(function() RefreshManualServers(Config.ManualTarget) end)
 			end,
 		})
 		ServerDropdown = Tabs.ManualHop:AddDropdown("ManualServer", {
@@ -1905,10 +1930,14 @@ RunService.Heartbeat:Connect(function(dt)
 		if StepExitCursedShipIfNeeded(dt) then return end
 		StepAutoPullLever(dt)
 	else
-		local raidCount, raidPart, raidName = GetCastleRaidStatus()
-		if Config.AutoPirate and raidCount > 0 and IsModelAlive(raidPart) and CanRunAutoPirate() then
+		if Config.AutoPirate and CanRunAutoPirate() then
 			if StepExitCursedShipIfNeeded(dt) then return end
-			StepFollowTarget(raidPart, "Fight " .. tostring(raidName or "Raid castle"), dt)
+			local raidCount, raidPart, raidName = GetCastleRaidStatus()
+			if raidCount > 0 and IsModelAlive(raidPart) then
+				StepFollowTarget(raidPart, "Fight " .. tostring(raidName or "Raid castle"), dt)
+			else
+				StepGlideToPos(CASTLE_POS, "Tween to Castle", dt)
+			end
 		elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
 			local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
 			if not isCursedCaptain and StepExitCursedShipIfNeeded(dt) then return end
