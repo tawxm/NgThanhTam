@@ -52,10 +52,33 @@ local CONG = {
 	SeaToHydra   = Vector3.new(-5027.0, 317.0, -3206.7),
 	HydraToSea   = Vector3.new(5650.9, 1015.7, -350.4),
 	SeaToMansion = Vector3.new(-5060.4, 317.0, -3193.2),
-	MansionToSea = Vector3.new(-12463.6, 376.8, -7566.1),
+	MansionToSea = Vector3.new(-12464.0, 395.0, -7567.0),
 	SeaToTiki    = Vector3.new(-5096.1, 317.0, -3179.0),
-	TikiToSea    = Vector3.new(-16798.4, 60.4, 290.1),
+	TikiToSea    = Vector3.new(-16799.0, 84.0, 291.0),
 }
+
+local GATE_DEFS = {
+	SeaToMansion = { Folder = "Boat Castle", Model = "MapTeleportA", Fallback = CONG.SeaToMansion, DestIsland = "Mansion" },
+	MansionToSea = { Folder = "Turtle",      Model = "MapTeleportB", Fallback = CONG.MansionToSea, DestIsland = "SeaCastle" },
+	SeaToHydra   = { Folder = "Boat Castle", Model = "MapTeleportB", Fallback = CONG.SeaToHydra,   DestIsland = "Hydra" },
+	HydraToSea   = { Folder = "Waterfall",   Model = "MapTeleportA", Fallback = CONG.HydraToSea,   DestIsland = "SeaCastle" },
+	TikiToSea    = { Folder = "TikiOutpost", Model = "MapTeleportC", Fallback = CONG.TikiToSea,    DestIsland = "SeaCastle" },
+	SeaToTiki    = { Folder = "Boat Castle", Model = "MapTeleportC", Fallback = CONG.SeaToTiki,    DestIsland = "Tiki" },
+}
+
+local function GetLiveGatePos(gateKey)
+	local def = GATE_DEFS[gateKey]
+	if not def then return nil, false end
+	local map = workspace:FindFirstChild("Map")
+	local folder = map and map:FindFirstChild(def.Folder)
+	local model = folder and folder:FindFirstChild(def.Model)
+	local hit = model and model:FindFirstChild("Hitbox")
+	if hit and hit:IsA("BasePart") then
+		def.Fallback = hit.Position
+		return hit.Position, true
+	end
+	return def.Fallback, false
+end
 
 local YAMA_KATANA_POS = Vector3.new(5251.9, 18, 453.7)
 local TUSHITA_DOOR_POS = Vector3.new(5148.0, 162.4, 910.5)
@@ -67,10 +90,10 @@ local TUSHITA_TORCHES = {
 
 local ISLAND_CENTERS = {
 	{ Name = "SeaCastle", Pos = Vector3.new(-5060.4, 317.0, -3193.2) },
-	{ Name = "Tiki", Pos = Vector3.new(-16798.4, 60.4, 290.1) },
+	{ Name = "Tiki", Pos = Vector3.new(-16799.0, 84.0, 291.0) },
 	{ Name = "Hydra", Pos = Vector3.new(5650.9, 1015.7, -350.4) },
 	{ Name = "GreatTree", Pos = Vector3.new(2828.0, 14896.0, 105.0) },
-	{ Name = "Mansion", Pos = Vector3.new(-12463.6, 376.8, -7566.1) },
+	{ Name = "Mansion", Pos = Vector3.new(-12464.0, 395.0, -7567.0) },
 	{ Name = "Port", Pos = Vector3.new(-289.0, 43.0, 5580.0) },
 	{ Name = "SeaOfTreats", Pos = Vector3.new(-2095.0, 70.0, -12395.0) },
 	{ Name = "Cafe", Pos = Vector3.new(-382.0, 73.0, 290.0) },
@@ -81,19 +104,19 @@ local ISLAND_CENTER_BY_NAME = {}
 for _, isl in ipairs(ISLAND_CENTERS) do ISLAND_CENTER_BY_NAME[isl.Name] = isl.Pos end
 
 local PORTAL_ROUTES = {
-	["SeaCastle->Hydra"]    = { Name = "SeaToHydra",   DestIsland = "Hydra",     Entrance = CONG.SeaToHydra,   Dest = CONG.HydraToSea },
-	["Hydra->SeaCastle"]    = { Name = "HydraToSea",   DestIsland = "SeaCastle", Entrance = CONG.HydraToSea,   Dest = CONG.SeaToHydra },
-	["SeaCastle->Mansion"]  = { Name = "SeaToMansion", DestIsland = "Mansion",   Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
-	["Mansion->SeaCastle"]  = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
-	["SeaCastle->Tiki"]     = { Name = "SeaToTiki",    DestIsland = "Tiki",      Entrance = CONG.SeaToTiki,    Dest = CONG.TikiToSea },
-	["Tiki->SeaCastle"]     = { Name = "TikiToSea",    DestIsland = "SeaCastle", Entrance = CONG.TikiToSea,    Dest = CONG.SeaToTiki },
-	["GreatTree->SeaCastle"]= { Name = "HydraToSea",   DestIsland = "SeaCastle", Entrance = CONG.HydraToSea,   Dest = CONG.SeaToHydra },
-	["Port->SeaCastle"]     = { Name = "HydraToSea",   DestIsland = "SeaCastle", Entrance = CONG.HydraToSea,   Dest = CONG.SeaToHydra },
+	["SeaCastle->Hydra"]     = { Name = "SeaToHydra",   DestIsland = "Hydra",     GateKey = "SeaToHydra",   DestKey = "HydraToSea" },
+	["Hydra->SeaCastle"]     = { Name = "HydraToSea",   DestIsland = "SeaCastle", GateKey = "HydraToSea",   DestKey = "SeaToHydra" },
+	["SeaCastle->Mansion"]   = { Name = "SeaToMansion", DestIsland = "Mansion",   GateKey = "SeaToMansion", DestKey = "MansionToSea" },
+	["Mansion->SeaCastle"]   = { Name = "MansionToSea", DestIsland = "SeaCastle", GateKey = "MansionToSea", DestKey = "SeaToMansion" },
+	["SeaCastle->Tiki"]      = { Name = "SeaToTiki",    DestIsland = "Tiki",      GateKey = "SeaToTiki",    DestKey = "TikiToSea" },
+	["Tiki->SeaCastle"]      = { Name = "TikiToSea",    DestIsland = "SeaCastle", GateKey = "TikiToSea",    DestKey = "SeaToTiki" },
+	["GreatTree->SeaCastle"] = { Name = "HydraToSea",   DestIsland = "SeaCastle", GateKey = "HydraToSea",   DestKey = "SeaToHydra" },
+	["Port->SeaCastle"]      = { Name = "HydraToSea",   DestIsland = "SeaCastle", GateKey = "HydraToSea",   DestKey = "SeaToHydra" },
 }
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
 local TeamOptions = { "Marines", "Pirates" }
-local DefaultBoatOptions = { "MarineGuider", "Sleigh", "Dinghy", "GoSoap", "Lantern", "PirateGrandBrigade", "MarineGrandBrigade" }
+local DefaultBoatOptions = { "Sleigh", "Dinghy", "GoSoap", "Lantern", "PirateGrandBrigade", "MarineGrandBrigade" }
 
 local Config = {
 	AutoHop = false,
@@ -136,7 +159,7 @@ local Config = {
 	UseIslandPortals = true,
 	PortalMinDist = 1400,
 	UseBoatForSeaEvent = false,
-	SelectedBoat = "MarineGuider",
+	SelectedBoat = "Sleigh",
 	WalkOnWater = false,
 
 	EspPlayers = false,
@@ -144,6 +167,30 @@ local Config = {
 	EspSeaEventIslands = false,
 	EspColor = Color3.fromRGB(255, 60, 60),
 }
+
+local GameNotiModule = nil
+pcall(function()
+	local m = ReplicatedStorage:WaitForChild("Notification", 5)
+	if m then GameNotiModule = require(m) end
+end)
+
+local function SendGameNotification(colorName, text)
+	local msg = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if msg == "" then return end
+	if GameNotiModule and type(GameNotiModule.new) == "function" then
+		local ok = pcall(function()
+			GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>"):Display()
+		end)
+		if ok then return end
+	end
+	pcall(function()
+		local m = ReplicatedStorage:FindFirstChild("Notification")
+		if m then
+			GameNotiModule = require(m)
+			GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>"):Display()
+		end
+	end)
+end
 
 local Core = {}
 function Core.Alive() return envStore.__TAWXM_GEN__ == MY_GEN end
@@ -227,7 +274,9 @@ function Core.LoadConfig()
 		Config.EspSeaEventIslands = decoded.EspMirageGear
 	end
 	if Config.JoinTeam ~= "Pirates" and Config.JoinTeam ~= "Marines" then Config.JoinTeam = "Marines" end
-	if not Config.SelectedBoat or Config.SelectedBoat == "" then Config.SelectedBoat = "MarineGuider" end
+	if not Config.SelectedBoat or Config.SelectedBoat == "" or string.lower(Config.SelectedBoat):find("marinegu", 1, true) then
+		Config.SelectedBoat = "Sleigh"
+	end
 	return true
 end
 pcall(Core.LoadConfig)
@@ -372,7 +421,6 @@ local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelD
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
 local ToggleWindowUI = function() end
-local SendUINotify = function(_, _, _) end
 local UI_Controls = {}
 
 local actionBarExpiresAt = 0
@@ -404,38 +452,26 @@ local function SetActionBar(kind, detail)
 	SetTopBarText(text)
 end
 
-local NoticeQueue = { items = {}, lastKey = "", lastAt = 0, sending = false }
-
-local function PushUINotice(title, content, duration)
+local NoticeThrottle = { lastKey = "", lastAt = 0 }
+local function PushUINotice(title, content, _, colorName)
 	local msg = tostring(content or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if msg == "" then return end
-	local ttl = tonumber(duration) or NOTICE_TTL
 	local key = tostring(title or "tawxm") .. "|" .. msg:gsub("%d+", "#")
 	local now = os.clock()
-	if key == NoticeQueue.lastKey and (now - NoticeQueue.lastAt) < 2.5 then return end
-	NoticeQueue.lastKey, NoticeQueue.lastAt = key, now
-
-	for _, it in ipairs(NoticeQueue.items) do
-		if it.key == key then it.content = msg; it.ttl = ttl; return end
+	if key == NoticeThrottle.lastKey and (now - NoticeThrottle.lastAt) < 2.2 then return end
+	NoticeThrottle.lastKey, NoticeThrottle.lastAt = key, now
+	local col = colorName
+	if not col then
+		local t = string.lower(tostring(title or ""))
+		if t:find("hop", 1, true) then col = "Blue"
+		elseif t:find("status", 1, true) then col = "Yellow"
+		else col = "Green" end
 	end
-	table.insert(NoticeQueue.items, { key = key, title = tostring(title or "tawxm"), content = msg, ttl = ttl })
-	while #NoticeQueue.items > 8 do table.remove(NoticeQueue.items, 1) end
-
-	if not NoticeQueue.sending then
-		NoticeQueue.sending = true
-		task.spawn(function()
-			while #NoticeQueue.items > 0 and Core.Alive() do
-				local item = table.remove(NoticeQueue.items, 1)
-				pcall(SendUINotify, item.title, item.content, item.ttl)
-				task.wait(math.max(0.8, math.min(item.ttl, 2.2)))
-			end
-			NoticeQueue.sending = false
-		end)
-	end
+	SendGameNotification(col, (title and title ~= "" and (title .. ": ") or "") .. msg)
 end
 
-local function PushNotice(txt, ttl) PushUINotice("tawxm", txt, ttl or NOTICE_TTL) end
-local function SetHopNotice(txt, ttl) PushUINotice("Auto Hop", txt, ttl or NOTICE_TTL) end
+local function PushNotice(txt, ttl) PushUINotice("tawxm", txt, ttl or NOTICE_TTL, "Green") end
+local function SetHopNotice(txt, ttl) PushUINotice("Auto Hop", txt, ttl or NOTICE_TTL, "Red") end
 local function SetTopBarStatus(txt, _)
 	local s = tostring(txt or "")
 	local low = string.lower(s)
@@ -446,7 +482,7 @@ local function SetTopBarStatus(txt, _)
 	elseif low:find("tween", 1, true) or low:find("fly", 1, true) or low:find("mirage", 1, true) or low:find("portal", 1, true) then
 		SetActionBar("tween", s)
 	else
-		PushUINotice("Status", s, 3)
+		PushUINotice("Status", s, 3, "Yellow")
 	end
 end
 
@@ -474,7 +510,7 @@ end
 local CharNav = {}
 local cachedChar, cachedHum, cachedHrp, cachedParts, lastPartCacheAt = nil, nil, nil, {}, 0
 local waterWalkPart = nil
-local portalState = { lastUseAt = 0, holdUntil = 0, lastPos = nil, lastRouteName = nil, stuckCount = 0 }
+local portalState = { lastUseAt = 0, holdUntil = 0, lastPos = nil, lastRouteName = nil, stuckCount = 0, unlockCheckedAt = -100, unlocked = true }
 local cakeDomainEntered, cakeDomainCooldownUntil, lastCakeCallAt = false, 0, 0
 
 function CharNav.IsAlive(inst) return typeof(inst) == "Instance" and inst.Parent ~= nil end
@@ -546,7 +582,7 @@ function CharNav.FindPortalRoute(fromPos, targetPos)
 	local toIsland, distToCenter = CharNav.NearestIsland(targetPos)
 	if not fromIsland or not toIsland then return nil end
 	if fromIsland == "SeaOfTreats" and toIsland ~= "SeaOfTreats" then
-		return { Name = "SeaOfTreatsToCastle", DestIsland = "SeaCastle", Entrance = targetPos, Dest = CASTLE_POS, DirectCastle = true }
+		return { Name = "SeaOfTreatsToCastle", DestIsland = "SeaCastle", DirectCastle = true }
 	end
 	if fromIsland == "GreatTree" or fromIsland == "Port" then
 		if toIsland ~= fromIsland then
@@ -577,6 +613,12 @@ function CharNav.TryPortal(targetPos, dt, onStatus)
 	local _, _, hrp = CharNav.GetState()
 	if not hrp then return false end
 	local now = os.clock()
+	if (now - portalState.unlockCheckedAt) > 60 then
+		portalState.unlockCheckedAt = now
+		local u = Core.InvokeCommF("GetUnlockables")
+		if type(u) == "table" then portalState.unlocked = u.DefeatedIndraTrueForm == true end
+	end
+	if not portalState.unlocked then return false end
 	if now < portalState.holdUntil then
 		local moved = portalState.lastPos and (hrp.Position - portalState.lastPos).Magnitude or 0
 		if moved > 450 then portalState.holdUntil = 0; portalState.stuckCount = 0; return false end
@@ -597,24 +639,27 @@ function CharNav.TryPortal(targetPos, dt, onStatus)
 		hrp.CFrame = CFrame.lookAt(nextPos, CASTLE_POS)
 		return true
 	end
+	local entrancePos = GetLiveGatePos(route.GateKey) or route.Entrance
+	local destPos = GetLiveGatePos(route.DestKey) or route.Dest
+	if not entrancePos or not destPos then return false end
 	local curIsland = CharNav.NearestIsland(hrp.Position)
 	if curIsland == route.DestIsland and (hrp.Position - targetPos).Magnitude < Config.PortalMinDist then return false end
-	if (route.Dest - targetPos).Magnitude + 500 >= (hrp.Position - targetPos).Magnitude and curIsland ~= "SeaCastle" and curIsland ~= "GreatTree" and curIsland ~= "Port" then return false end
+	if (destPos - targetPos).Magnitude + 500 >= (hrp.Position - targetPos).Magnitude and curIsland ~= "SeaCastle" and curIsland ~= "GreatTree" and curIsland ~= "Port" then return false end
 	portalState.lastDestIsland = route.DestIsland
-	local distToPortal = (hrp.Position - route.Entrance).Magnitude
+	local distToPortal = (hrp.Position - entrancePos).Magnitude
 	if distToPortal > 16 then
 		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 		if onStatus then onStatus(tostring(route.DestIsland or "Island")) end
 		CharNav.NoClip(); hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
-		local delta = route.Entrance - hrp.Position
-		local nextPos = distToPortal > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or route.Entrance
-		hrp.CFrame = CFrame.lookAt(nextPos, route.Entrance)
+		local delta = entrancePos - hrp.Position
+		local nextPos = distToPortal > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or entrancePos
+		hrp.CFrame = CFrame.lookAt(nextPos, entrancePos)
 		return true
 	end
 	if (now - portalState.lastUseAt) >= 2.2 then
 		portalState.lastUseAt = now; portalState.lastPos = hrp.Position; portalState.lastRouteName = route.Name
 		portalState.holdUntil = now + 2.2
-		Core.InvokeCommF("requestEntrance", route.Entrance)
+		Core.InvokeCommF("requestEntrance", entrancePos)
 		portalState.stuckCount += 1
 		if portalState.stuckCount >= 3 then portalState.stuckCount = 0; portalState.holdUntil = 0; return false end
 	end
@@ -1315,7 +1360,7 @@ end
 AttackEngine.Start()
 
 -- =========================================================
--- BOAT NAV & INVENTORY
+-- BOAT NAV & INVENTORY (MarineGuard removed)
 -- =========================================================
 local BoatNav = { lastAngle = 0, dropped = {}, running = false, throttle = 0, steer = 0, override = false, activeLabel = "Mirage Island" }
 
@@ -1325,24 +1370,25 @@ local function GetOwnedBoats()
 	local function add(name)
 		if type(name) ~= "string" or name == "" then return end
 		local clean = name:gsub("^%s+", ""):gsub("%s+$", "")
-		if clean == "" or seen[clean] then return end
+		if clean == "" or seen[clean] or string.lower(clean):find("marinegu", 1, true) then return end
 		seen[clean] = true
 		table.insert(boats, clean)
 	end
-	add("MarineGuider")
 	local okRes, res = pcall(function() return Core.InvokeCommF("GetBoats") end)
-	if type(res) == "table" then
+	if okRes and type(res) == "table" then
 		for k, v in pairs(res) do
 			if type(k) == "string" and (v == true or type(v) == "table") then add(k)
 			elseif type(v) == "string" then add(v) end
 		end
 	end
 	for _, n in ipairs(DefaultBoatOptions) do add(n) end
+	if #boats == 0 then table.insert(boats, "Sleigh") end
 	return boats
 end
 
 local function BuySelectedBoat(boatName)
-	local wanted = tostring(boatName or Config.SelectedBoat or "MarineGuider")
+	local wanted = tostring(boatName or Config.SelectedBoat or "Sleigh")
+	if string.lower(wanted):find("marinegu", 1, true) then wanted = "Sleigh" end
 	pcall(function() Core.InvokeCommF("BuyBoat", wanted) end)
 end
 
@@ -2273,12 +2319,6 @@ if SN and type(SN.CreateWindow) == "function" then
 		pcall(function() if type(Window.SetToggleButtonVisible) == "function" then Window:SetToggleButtonVisible(false) end end)
 		pcall(function() if type(SN.SetToggleVisible) == "function" then SN:SetToggleVisible(false) end end)
 	end
-	if type(SN.Notify) == "function" then
-		SendUINotify = function(title, content, ttl)
-			if not serverAlive or not Core.Alive() then return end
-			pcall(SN.Notify, SN, { Title = title, Content = content, Duration = ttl or NOTICE_TTL })
-		end
-	end
 end
 
 task.delay(0.3, HideBuiltinScriptNowToggle)
@@ -2308,6 +2348,17 @@ if Window then
 	}
 	for _, item in ipairs(statusIslands) do item.label = sIsl:CreateLabel(item[1] .. ": ...") end
 	statusLabels.other = sIsl:CreateLabel("New Areas: None")
+
+	local sGate = TabServer:CreateSection("Portals / Gates")
+	local gateUnlockLbl = sGate:CreateLabel("Portal Access: ...")
+	local gateCheckList = {
+		{ "SeaToMansion", "Castle -> Mansion", "Boat Castle", "MapTeleportA", "Castle on the Sea" },
+		{ "MansionToSea", "Mansion -> Castle", "Turtle",      "MapTeleportB", "Mansion" },
+		{ "SeaToHydra",   "Castle -> Hydra",   "Boat Castle", "MapTeleportB", "Castle on the Sea" },
+		{ "HydraToSea",   "Hydra -> Castle",   "Waterfall",   "MapTeleportA", "Hydra Island" },
+		{ "TikiToSea",    "Tiki -> Castle",    "TikiOutpost", "MapTeleportC", "Tiki Outpost" },
+	}
+	for _, g in ipairs(gateCheckList) do g.label = sGate:CreateLabel(g[2] .. ": ...") end
 
 	local TabHop = Window:CreateTab({ Name = "Auto Hop", Icon = "compass" })
 	local secHop = TabHop:CreateSection("Hop Target")
@@ -2488,11 +2539,11 @@ if Window then
 	UI_Controls.UseIslandPortals = secSet:CreateToggle({ Name = "Use Island Portals", Default = Config.UseIslandPortals, Flag = "UseIslandPortals", Callback = function(on) Config.UseIslandPortals = on == true; Core.MarkConfigDirty(false) end })
 
 	local boatOpts = GetOwnedBoats()
-	if not table.find(boatOpts, Config.SelectedBoat) then table.insert(boatOpts, 1, Config.SelectedBoat) end
+	if not table.find(boatOpts, Config.SelectedBoat) then Config.SelectedBoat = boatOpts[1] end
 	UI_Controls.SelectedBoat = secSet:CreateDropdown({
 		Name = "Select Boat", Options = boatOpts, Default = Config.SelectedBoat, Flag = "SelectedBoat",
 		Callback = function(v)
-			Config.SelectedBoat = tostring(v or "MarineGuider")
+			Config.SelectedBoat = tostring(v or "Sleigh")
 			Core.MarkConfigDirty(true)
 			task.spawn(function() BuySelectedBoat(Config.SelectedBoat) end)
 		end,
@@ -2545,7 +2596,7 @@ if Window then
 			for _, t in ipairs(workspace:GetChildren()) do if wanted[t.Name] then list[#list + 1] = t.Name .. " (dropped)" end end
 			return list
 		end
-		local cakeText, cakeAt = "...", -100
+		local cakeText, cakeAt, unlockAt = "...", -100, -100
 		while serverAlive and Core.Alive() do
 			pcall(function()
 				local start = serverStart()
@@ -2560,6 +2611,25 @@ if Window then
 				end
 				local h = holders()
 				SafeSetLabel(statusLabels.hold, #h > 0 and ("Holder: " .. table.concat(h, ", ")) or "Holder: None", #h > 0 and green or grey)
+
+				if os.clock() - unlockAt > 60 then
+					unlockAt = os.clock()
+					local u = Core.InvokeCommF("GetUnlockables")
+					local yes = type(u) == "table" and u.DefeatedIndraTrueForm == true
+					portalState.unlocked = yes
+					SafeSetLabel(gateUnlockLbl, "Portal Access: " .. (yes and "UNLOCKED" or "LOCKED"), yes and green or grey)
+				end
+				local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+				for _, g in ipairs(gateCheckList) do
+					local pos, loaded = GetLiveGatePos(g[1])
+					local text = g[2] .. (loaded and ": Loaded" or ": Fallback")
+					if root and pos then
+						local flat = (pos - root.Position) * Vector3.new(1, 0, 1)
+						text ..= " - " .. math.floor(flat.Magnitude) .. " studs"
+					end
+					SafeSetLabel(g.label, text, loaded and green or grey)
+				end
+
 				if os.clock() - cakeAt > 10 then
 					cakeAt = os.clock()
 					local r = tostring(Core.InvokeCommF("CakePrinceSpawner") or "Checking..."):gsub("<[^>]->", "")
@@ -2573,8 +2643,8 @@ if Window then
 				if enemies then
 					for _, m in ipairs(enemies:GetChildren()) do
 						if m:IsA("Model") then
-							local hMob, root = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
-							if hMob and root and hMob.Health > 0 and (root.Position - CASTLE_CHECK_POS).Magnitude < 900 then nRaid += 1 end
+							local hMob, rootM = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
+							if hMob and rootM and hMob.Health > 0 and (rootM.Position - CASTLE_CHECK_POS).Magnitude < 900 then nRaid += 1 end
 						end
 					end
 				end
@@ -2582,7 +2652,6 @@ if Window then
 				elseif raidMsg and os.clock() - raidAt < 120 then SafeSetLabel(statusLabels.raid, "Castle Raid: " .. raidMsg, green)
 				else SafeSetLabel(statusLabels.raid, "Castle Raid: None", grey) end
 				local map = workspace:FindFirstChild("Map")
-				local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 				for _, item in ipairs(statusIslands) do
 					local mObj = map and map:FindFirstChild(item[3]); local loc = locations and locations:FindFirstChild(item[2])
 					local on = mObj or loc; local text = item[1] .. (on and ": Active" or ": None")
@@ -2659,7 +2728,7 @@ task.spawn(function()
 		if Config.AutoHop and not seaMismatch and checkMissingSince and not hasTargetHere then
 			local remain = math.max(0, math.ceil(HOP_CHECK_SECONDS - (now - checkMissingSince)))
 			if remain > 0 then
-				PushUINotice("Auto Hop", "Checking " .. targetName .. " in " .. tostring(remain) .. "s", 2)
+				PushUINotice("Auto Hop", "Checking " .. targetName .. " in " .. tostring(remain) .. "s", 2, "Blue")
 			elseif not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= 1 then
 				lastHopTry = now; checkMissingSince = now
 				task.spawn(function() HopToServer(targetName, false) end)
