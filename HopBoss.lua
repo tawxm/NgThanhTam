@@ -169,9 +169,11 @@ local Config = {
 }
 
 local GameNotiModule = nil
-pcall(function()
-	local m = ReplicatedStorage:WaitForChild("Notification", 5)
-	if m then GameNotiModule = require(m) end
+task.spawn(function()
+	pcall(function()
+		local m = ReplicatedStorage:FindFirstChild("Notification")
+		if m and m:IsA("ModuleScript") then GameNotiModule = require(m) end
+	end)
 end)
 
 local function SendGameNotification(colorName, text)
@@ -179,15 +181,17 @@ local function SendGameNotification(colorName, text)
 	if msg == "" then return end
 	if GameNotiModule and type(GameNotiModule.new) == "function" then
 		local ok = pcall(function()
-			GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>"):Display()
+			local n = GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>")
+			if n and type(n.Display) == "function" then n:Display() end
 		end)
 		if ok then return end
 	end
 	pcall(function()
 		local m = ReplicatedStorage:FindFirstChild("Notification")
-		if m then
+		if m and m:IsA("ModuleScript") then
 			GameNotiModule = require(m)
-			GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>"):Display()
+			local n = GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>")
+			if n and type(n.Display) == "function" then n:Display() end
 		end
 	end)
 end
@@ -616,7 +620,7 @@ function CharNav.TryPortal(targetPos, dt, onStatus)
 	if (now - portalState.unlockCheckedAt) > 60 then
 		portalState.unlockCheckedAt = now
 		local u = Core.InvokeCommF("GetUnlockables")
-		if type(u) == "table" then portalState.unlocked = u.DefeatedIndraTrueForm == true end
+		if type(u) == "table" then portalState.unlocked = (u.DefeatedIndraTrueForm == true) end
 	end
 	if not portalState.unlocked then return false end
 	if now < portalState.holdUntil then
@@ -639,8 +643,8 @@ function CharNav.TryPortal(targetPos, dt, onStatus)
 		hrp.CFrame = CFrame.lookAt(nextPos, CASTLE_POS)
 		return true
 	end
-	local entrancePos = GetLiveGatePos(route.GateKey) or route.Entrance
-	local destPos = GetLiveGatePos(route.DestKey) or route.Dest
+	local entrancePos = GetLiveGatePos(route.GateKey)
+	local destPos = GetLiveGatePos(route.DestKey)
 	if not entrancePos or not destPos then return false end
 	local curIsland = CharNav.NearestIsland(hrp.Position)
 	if curIsland == route.DestIsland and (hrp.Position - targetPos).Magnitude < Config.PortalMinDist then return false end
@@ -660,7 +664,7 @@ function CharNav.TryPortal(targetPos, dt, onStatus)
 		portalState.lastUseAt = now; portalState.lastPos = hrp.Position; portalState.lastRouteName = route.Name
 		portalState.holdUntil = now + 2.2
 		Core.InvokeCommF("requestEntrance", entrancePos)
-		portalState.stuckCount += 1
+		portalState.stuckCount = portalState.stuckCount + 1
 		if portalState.stuckCount >= 3 then portalState.stuckCount = 0; portalState.holdUntil = 0; return false end
 	end
 	if onStatus then onStatus(tostring(route.DestIsland or "Island")) end
@@ -1259,7 +1263,7 @@ do
 
 	local function FireLeftClickRemote(tool, dir)
 		if not tool then return end
-		hitSeq += 1
+		hitSeq = hitSeq + 1
 		local lc = tool:FindFirstChild("LeftClickRemote")
 		if lc and lc:IsA("RemoteEvent") then pcall(function() lc:FireServer(dir, hitSeq) end) end
 	end
@@ -1466,15 +1470,14 @@ local function FlyBoatTo(goal, maxSec, label)
 		local _, _, hrp = CharNav.GetState()
 		if not hrp then return false end
 		local targetPos = (typeof(goal) == "Instance" and goal.Position or goal)
-		if CharNav.TryPortal(targetPos, dt, function(dest) SetActionBar("tween", dest) end) then
-			continue
+		if not CharNav.TryPortal(targetPos, dt, function(dest) SetActionBar("tween", dest) end) then
+			local target = targetPos + Vector3.new(0, 3, 0)
+			local d = target - hrp.Position
+			if d.Magnitude < 5 then return true end
+			SetActionBar("boat", label or "Buy boat")
+			CharNav.NoClip(); hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(hrp.Position + d.Unit * math.min(d.Magnitude, math.max(Config.GlideSpeed, 170) * dt))
 		end
-		local target = targetPos + Vector3.new(0, 3, 0)
-		local d = target - hrp.Position
-		if d.Magnitude < 5 then return true end
-		SetActionBar("boat", label or "Buy boat")
-		CharNav.NoClip(); hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.CFrame = CFrame.new(hrp.Position + d.Unit * math.min(d.Magnitude, math.max(Config.GlideSpeed, 170) * dt))
 	end
 	return false
 end
@@ -1544,20 +1547,20 @@ local function SteerBoatSmart(boat, cf, goal)
 			if proj > 0 and proj < 1150 then
 				local perp = (toRock - dir * proj).Magnitude
 				if perp < rk.radius then
-					rockPenalty += ((rk.radius - perp) / rk.radius) * (1250 - proj) / 75
-					if proj < 380 then rockPenalty += 6.5 end
+					rockPenalty = rockPenalty + ((rk.radius - perp) / rk.radius) * (1250 - proj) / 75
+					if proj < 380 then rockPenalty = rockPenalty + 6.5 end
 				end
 			end
 		end
 		local threatPenalty = 0
 		for _, t in ipairs(threats) do
 			local toward = dir:Dot(t.vec.Unit)
-			if toward > 0.25 then threatPenalty += toward * (1250 - t.dist) / 105 end
+			if toward > 0.25 then threatPenalty = threatPenalty + toward * (1250 - t.dist) / 105 end
 		end
 		local align = dir:Dot(want)
 		local score = (clear / 980) * 3.4 + align * 1.9 - math.abs(angle - BoatNav.lastAngle) / 450 - rockPenalty - threatPenalty
-		if clear < 240 then score -= 8.5 end
-		if align < -0.65 then score -= 2.2 end
+		if clear < 240 then score = score - 8.5 end
+		if align < -0.65 then score = score - 2.2 end
 		if score > bestScore then best, bestScore, bestClear = angle, score, clear end
 	end
 	BoatNav.lastAngle = best
@@ -1999,37 +2002,42 @@ local function RunAutoTushitaLoop()
 			SetToggleValue("AutoTushitaHop", false); break
 		end
 		local progress = Core.InvokeCommF("TushitaProgress")
-		if type(progress) ~= "table" then task.wait(3); continue end
-		local done = 0
-		for i = 1, 5 do if progress.Torches and progress.Torches[i] then done += 1 end end
-		if done == 5 and not progress.KilledLongma then
-			local hrpBoss, alive, model = FindLiveBoss("Longma")
-			if alive and model and hrpBoss then
-				local hum = model:FindFirstChildOfClass("Humanoid")
-				while Config.AutoTushitaHop and Core.Alive() and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
-					local dt = RunService.Heartbeat:Wait()
-					StepFollowTarget(model, hrpBoss, "Longma", dt)
+		if type(progress) ~= "table" then
+			task.wait(3)
+		else
+			local done = 0
+			for i = 1, 5 do if progress.Torches and progress.Torches[i] then done = done + 1 end end
+			if done == 5 and not progress.KilledLongma then
+				local hrpBoss, alive, model = FindLiveBoss("Longma")
+				if alive and model and hrpBoss then
+					local hum = model:FindFirstChildOfClass("Humanoid")
+					while Config.AutoTushitaHop and Core.Alive() and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
+						local dt = RunService.Heartbeat:Wait()
+						StepFollowTarget(model, hrpBoss, "Longma", dt)
+					end
+				else
+					HopToIndraTushita()
 				end
+			elseif progress.OpenedDoor or (GetBackpack() and GetBackpack():FindFirstChild("Holy Torch")) then
+				for i = 1, 5 do
+					if not Config.AutoTushitaHop or not Core.Alive() then break end
+					local p2 = Core.InvokeCommF("TushitaProgress")
+					if type(p2) ~= "table" then break end
+					if not (p2.Torches and p2.Torches[i]) then
+						local _, hum = CharNav.GetState()
+						local torch = GetBackpack() and GetBackpack():FindFirstChild("Holy Torch")
+						if hum and torch then pcall(function() hum:EquipTool(torch) end) end
+						while Config.AutoTushitaHop and Core.Alive() and not CharNav.GlideTo(TUSHITA_TORCHES[i], "Torch", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
+						Core.InvokeCommF("TushitaProgress", "Torch", i); task.wait(0.5)
+					end
+				end
+			elseif select(2, FindLiveBoss("rip_indra True Form")) then
+				while Config.AutoTushitaHop and Core.Alive() and not CharNav.GlideTo(TUSHITA_DOOR_POS, "Tushita Door", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
+				task.wait(3)
 			else
 				HopToIndraTushita()
 			end
-		elseif progress.OpenedDoor or (GetBackpack() and GetBackpack():FindFirstChild("Holy Torch")) then
-			for i = 1, 5 do
-				if not Config.AutoTushitaHop or not Core.Alive() then break end
-				local p2 = Core.InvokeCommF("TushitaProgress")
-				if type(p2) ~= "table" then break end
-				if not (p2.Torches and p2.Torches[i]) then
-					local _, hum = CharNav.GetState()
-					local torch = GetBackpack() and GetBackpack():FindFirstChild("Holy Torch")
-					if hum and torch then pcall(function() hum:EquipTool(torch) end) end
-					while Config.AutoTushitaHop and Core.Alive() and not CharNav.GlideTo(TUSHITA_TORCHES[i], "Torch", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
-					Core.InvokeCommF("TushitaProgress", "Torch", i); task.wait(0.5)
-				end
-			end
-		elseif select(2, FindLiveBoss("rip_indra True Form")) then
-			while Config.AutoTushitaHop and Core.Alive() and not CharNav.GlideTo(TUSHITA_DOOR_POS, "Tushita Door", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
-			task.wait(3)
-		else HopToIndraTushita() end
+		end
 		task.wait(1)
 	end
 	tushitaRunning = false
@@ -2331,6 +2339,9 @@ task.spawn(function()
 	end
 end)
 
+local gateUnlockLbl = nil
+local gateCheckLabels = {}
+
 if Window then
 	local TabServer = Window:CreateTab({ Name = "Server", Icon = "info" })
 	local sSrv = TabServer:CreateSection("Server")
@@ -2341,24 +2352,24 @@ if Window then
 	statusLabels.cake = sBoss:CreateLabel("Cake Prince: ..."); statusLabels.raid = sBoss:CreateLabel("Castle Raid: ...")
 	local sIsl = TabServer:CreateSection("Sea Event Islands")
 	local statusIslands = {
-		{ "Mirage Island", "Mirage Island", "MysticIsland" },
-		{ "Kitsune Island", "Kitsune Island", "KitsuneIsland" },
-		{ "Prehistoric Island", "Prehistoric Island", "PrehistoricIsland" },
-		{ "Frozen Dimension", "Frozen Dimension", "FrozenDimension" },
+		{ Name = "Mirage Island", Loc = "Mirage Island", Map = "MysticIsland" },
+		{ Name = "Kitsune Island", Loc = "Kitsune Island", Map = "KitsuneIsland" },
+		{ Name = "Prehistoric Island", Loc = "Prehistoric Island", Map = "PrehistoricIsland" },
+		{ Name = "Frozen Dimension", Loc = "Frozen Dimension", Map = "FrozenDimension" },
 	}
-	for _, item in ipairs(statusIslands) do item.label = sIsl:CreateLabel(item[1] .. ": ...") end
+	for _, item in ipairs(statusIslands) do item.LabelCtrl = sIsl:CreateLabel(item.Name .. ": ...") end
 	statusLabels.other = sIsl:CreateLabel("New Areas: None")
 
 	local sGate = TabServer:CreateSection("Portals / Gates")
-	local gateUnlockLbl = sGate:CreateLabel("Portal Access: ...")
+	gateUnlockLbl = sGate:CreateLabel("Portal Access: ...")
 	local gateCheckList = {
-		{ "SeaToMansion", "Castle -> Mansion", "Boat Castle", "MapTeleportA", "Castle on the Sea" },
-		{ "MansionToSea", "Mansion -> Castle", "Turtle",      "MapTeleportB", "Mansion" },
-		{ "SeaToHydra",   "Castle -> Hydra",   "Boat Castle", "MapTeleportB", "Castle on the Sea" },
-		{ "HydraToSea",   "Hydra -> Castle",   "Waterfall",   "MapTeleportA", "Hydra Island" },
-		{ "TikiToSea",    "Tiki -> Castle",    "TikiOutpost", "MapTeleportC", "Tiki Outpost" },
+		{ Key = "SeaToMansion", Title = "Castle -> Mansion", Loc = "Castle on the Sea" },
+		{ Key = "MansionToSea", Title = "Mansion -> Castle", Loc = "Mansion" },
+		{ Key = "SeaToHydra",   Title = "Castle -> Hydra",   Loc = "Castle on the Sea" },
+		{ Key = "HydraToSea",   Title = "Hydra -> Castle",   Loc = "Hydra Island" },
+		{ Key = "TikiToSea",    Title = "Tiki -> Castle",    Loc = "Tiki Outpost" },
 	}
-	for _, g in ipairs(gateCheckList) do g.label = sGate:CreateLabel(g[2] .. ": ...") end
+	for _, g in ipairs(gateCheckList) do gateCheckLabels[g.Key] = sGate:CreateLabel(g.Title .. ": ...") end
 
 	local TabHop = Window:CreateTab({ Name = "Auto Hop", Icon = "compass" })
 	local secHop = TabHop:CreateSection("Hop Target")
@@ -2615,19 +2626,19 @@ if Window then
 				if os.clock() - unlockAt > 60 then
 					unlockAt = os.clock()
 					local u = Core.InvokeCommF("GetUnlockables")
-					local yes = type(u) == "table" and u.DefeatedIndraTrueForm == true
+					local yes = type(u) == "table" and (u.DefeatedIndraTrueForm == true)
 					portalState.unlocked = yes
 					SafeSetLabel(gateUnlockLbl, "Portal Access: " .. (yes and "UNLOCKED" or "LOCKED"), yes and green or grey)
 				end
 				local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 				for _, g in ipairs(gateCheckList) do
-					local pos, loaded = GetLiveGatePos(g[1])
-					local text = g[2] .. (loaded and ": Loaded" or ": Fallback")
+					local pos, loaded = GetLiveGatePos(g.Key)
+					local text = g.Title .. (loaded and ": Loaded" or ": Fallback")
 					if root and pos then
 						local flat = (pos - root.Position) * Vector3.new(1, 0, 1)
-						text ..= " - " .. math.floor(flat.Magnitude) .. " studs"
+						text = text .. " - " .. math.floor(flat.Magnitude) .. " studs"
 					end
-					SafeSetLabel(g.label, text, loaded and green or grey)
+					SafeSetLabel(gateCheckLabels[g.Key], text, loaded and green or grey)
 				end
 
 				if os.clock() - cakeAt > 10 then
@@ -2644,7 +2655,7 @@ if Window then
 					for _, m in ipairs(enemies:GetChildren()) do
 						if m:IsA("Model") then
 							local hMob, rootM = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
-							if hMob and rootM and hMob.Health > 0 and (rootM.Position - CASTLE_CHECK_POS).Magnitude < 900 then nRaid += 1 end
+							if hMob and rootM and hMob.Health > 0 and (rootM.Position - CASTLE_CHECK_POS).Magnitude < 900 then nRaid = nRaid + 1 end
 						end
 					end
 				end
@@ -2653,16 +2664,16 @@ if Window then
 				else SafeSetLabel(statusLabels.raid, "Castle Raid: None", grey) end
 				local map = workspace:FindFirstChild("Map")
 				for _, item in ipairs(statusIslands) do
-					local mObj = map and map:FindFirstChild(item[3]); local loc = locations and locations:FindFirstChild(item[2])
-					local on = mObj or loc; local text = item[1] .. (on and ": Active" or ": None")
-					if loc and root then text ..= " - " .. math.floor((loc.Position - root.Position).Magnitude) .. " studs" end
-					SafeSetLabel(item.label, text, on and green or grey)
+					local mObj = map and map:FindFirstChild(item.Map); local loc = locations and locations:FindFirstChild(item.Loc)
+					local on = mObj or loc; local text = item.Name .. (on and ": Active" or ": None")
+					if loc and root then text = text .. " - " .. math.floor((loc.Position - root.Position).Magnitude) .. " studs" end
+					SafeSetLabel(item.LabelCtrl, text, on and green or grey)
 				end
 				if locations then
 					local extra, seen = {}, {}
 					for _, c in ipairs(locations:GetChildren()) do
 						local known = base[c.Name] or c.Name:find("Festive")
-						for _, item in ipairs(statusIslands) do if c.Name == item[2] then known = true end end
+						for _, item in ipairs(statusIslands) do if c.Name == item.Loc then known = true end end
 						if not known and not seen[c.Name] then seen[c.Name] = true; extra[#extra + 1] = c.Name end
 					end
 					SafeSetLabel(statusLabels.other, "New Areas: " .. (#extra > 0 and table.concat(extra, ", ") or "None"))
