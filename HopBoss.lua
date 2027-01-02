@@ -766,7 +766,7 @@ local function HookBoatInputOnce()
 	end
 	local orig = envStore.__TAWXM_ORIG_SAMPLE_AXES__
 	Input.sampleAxes = function(...)
-		if boatState.activeOverride and envStore.__TAWXM_RUNNING__ then
+		if boatState.activeOverride and envStore.__TAWXM_GEN__ == MY_GEN then
 			return boatState.throttle, boatState.steer
 		end
 		return orig(...)
@@ -1017,9 +1017,15 @@ local function EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive)
 	if bossName == "Cake Prince" or bossName == "Dough King" then
 		local distToPortal = (hrp.Position - CAKE_PRINCE_DOUGH_POS).Magnitude
 		local distToBoss = targetPos and (hrp.Position - targetPos).Magnitude or math.huge
-		if distToBoss <= 180 or cakeDomainEntered then return false end
-		if distToPortal > 120 and now >= cakeDomainCooldownUntil then
-			cakeDomainEntered = true; cakeDomainCooldownUntil = now + 15
+		if distToBoss <= 220 then
+			cakeDomainEntered = true
+			return false
+		end
+		if cakeDomainEntered and distToPortal > 400 and distToBoss > 600 then
+			cakeDomainEntered = false
+		end
+		if not cakeDomainEntered and distToPortal > 120 and now >= cakeDomainCooldownUntil then
+			cakeDomainEntered = true; cakeDomainCooldownUntil = now + 8
 			TeleportDirectToPos(CAKE_PRINCE_DOUGH_POS, targetPos)
 			questStatusLabel = "TP 1x -> " .. bossName; SetTopBarStatus(questStatusLabel, 3); return true
 		end
@@ -1893,7 +1899,7 @@ end)
 
 task.spawn(function()
 	while envStore.__TAWXM_GEN__ == MY_GEN do
-		task.wait(0.35)
+		task.wait(0.8)
 		pcall(RefreshESP)
 	end
 end)
@@ -1976,8 +1982,8 @@ end
 local function SkipFailedJobAndHop(reason)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer, queuedForCurrentTeleport = false, false, false, false
-	envStore.__TAWXM_RUNNING__ = false
-	noServerRetryAt = os.clock() + 3
+	noServerRetryAt = os.clock() + 2
+	lastHopTry = 0
 	hopGeneration = hopGeneration + 1
 	SetHopNotice(reason or "Hop failed", NOTICE_TTL)
 end
@@ -1999,7 +2005,7 @@ local function TeleportToJobId(jobId, labelText)
 	if not teleOk then
 		pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
 	end
-	task.delay(10, function() if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop timeout") end end)
+	task.delay(8, function() if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop timeout") end end)
 	return true
 end
 
@@ -2020,12 +2026,12 @@ local function HopToServer(targetName, immediate)
 		attempt = attempt + 1
 		jobId = FetchServer(targetName, useFresh or attempt > 1)
 		if jobId then break end
-		task.wait(1)
+		task.wait(0.8)
 	end
 	if myGen ~= hopGeneration then hopInFlight, busy = false, false; return false end
 	if not jobId then
 		SetHopNotice("No srv " .. targetName, NOTICE_TTL)
-		noServerRetryAt = os.clock() + math.max(4, Config.HopDelay)
+		noServerRetryAt = os.clock() + math.max(3, Config.HopDelay)
 		forceFreshNextHop = true
 		hopAttemptedThisServer, hopInFlight, busy = false, false, false; return false
 	end
@@ -2671,9 +2677,9 @@ end)
 
 local doubleDmgState = { lastSwapAt = 0, phase = "Melee" }
 local function StepDoubleDamage()
-	if not Config.DoubleDamage or not Config.FastAttack then return end
+	if not Config.DoubleDamage or not Config.FastAttack or not IsFarmingActive() then return end
 	local now = os.clock()
-	if (now - doubleDmgState.lastSwapAt) < 0.65 then return end
+	if (now - doubleDmgState.lastSwapAt) < 1.1 then return end
 	local char, hum = GetCharState()
 	local bp = GetBackpack()
 	if not char or not hum or not bp then return end
