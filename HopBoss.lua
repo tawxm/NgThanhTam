@@ -423,7 +423,7 @@ local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelD
 local SN = nil
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
-local ToggleWindowUI = function() end
+function ToggleWindowUI() end
 local UI_Controls = {}
 
 local actionBarExpiresAt = 0
@@ -1299,11 +1299,13 @@ do
 		end
 	end
 
-	function AttackEngine.AttackModel(targetModel, targetRoot, rangeOverride)
+	function AttackEngine.AttackModel(targetModel, targetRoot, rangeOverride, lockCFrame)
 		local char, hum, hrp = CharNav.GetState()
 		if not char or not hum or not targetRoot or not targetRoot.Parent then return end
 		if (targetRoot.Position - hrp.Position).Magnitude > (rangeOverride or Config.Range or 185) then return end
-		hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(targetRoot.Position.X, hrp.Position.Y, targetRoot.Position.Z))
+		if not lockCFrame then
+			hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(targetRoot.Position.X, hrp.Position.Y, targetRoot.Position.Z))
+		end
 
 		local desired = Config.DoubleDamage and "Melee" or Config.WeaponType
 		local tool = char:FindFirstChildOfClass("Tool")
@@ -1330,6 +1332,10 @@ do
 			Burst(tool, targetRoot, models, parts, dir)
 		end
 		FireFruitLeftClick(targetRoot, dir, now)
+		if lockCFrame then
+			hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = lockCFrame
+		end
 	end
 
 	function AttackEngine.Step()
@@ -1752,6 +1758,28 @@ function HookBossDeath(model, bossName)
 	end
 end
 
+function GetAboveHeadPos(model, targetPart, hoverY)
+	local basePos = targetPart.Position
+	local topY = basePos.Y
+	if model and model:IsA("Model") then
+		local head = model:FindFirstChild("Head")
+		local hrp = model:FindFirstChild("HumanoidRootPart")
+		if head and head:IsA("BasePart") then
+			topY = math.max(topY, head.Position.Y + head.Size.Y * 0.5)
+		end
+		if hrp and hrp:IsA("BasePart") then
+			topY = math.max(topY, hrp.Position.Y + hrp.Size.Y * 0.5)
+		end
+		local okBox, cfBox, sizeBox = pcall(function() return model:GetBoundingBox() end)
+		if okBox and cfBox and sizeBox then
+			topY = math.max(topY, cfBox.Position.Y + sizeBox.Y * 0.5)
+		end
+	elseif targetPart:IsA("BasePart") then
+		topY = basePos.Y + targetPart.Size.Y * 0.5
+	end
+	return Vector3.new(basePos.X, topY + hoverY, basePos.Z)
+end
+
 function StepFollowTarget(targetModel, targetPart, label, dt)
 	local char, hum, hrp = CharNav.GetState()
 	if not char or not hum or not CharNav.IsAlive(targetPart) then return end
@@ -1776,7 +1804,9 @@ function StepFollowTarget(targetModel, targetPart, label, dt)
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	local headPart = (model and model:FindFirstChild("Head")) or targetPart
 	local hoverY = math.max(10, tonumber(Config.HoverHeight) or 14)
-	local aboveHeadPos = headPart.Position + Vector3.new(0, hoverY, 0)
+	local aboveHeadPos = GetAboveHeadPos(model, headPart, hoverY)
+	local lookTarget = Vector3.new(headPart.Position.X, aboveHeadPos.Y - hoverY, headPart.Position.Z)
+	local aboveHeadCf = CFrame.lookAt(aboveHeadPos, lookTarget)
 	local delta = aboveHeadPos - hrp.Position
 	local dist = delta.Magnitude
 	CharNav.NoClip(); hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
@@ -1785,15 +1815,16 @@ function StepFollowTarget(targetModel, targetPart, label, dt)
 		SetActionBar("tween", clean)
 		local maxStep = Config.GlideSpeed * realDt
 		local nextPos = dist > maxStep and (hrp.Position + delta.Unit * maxStep) or aboveHeadPos
-		hrp.CFrame = CFrame.lookAt(nextPos, headPart.Position)
+		hrp.CFrame = CFrame.lookAt(nextPos, lookTarget)
 	else
 		SetActionBar("fight", clean)
-		hrp.CFrame = CFrame.lookAt(aboveHeadPos, headPart.Position)
+		hrp.CFrame = aboveHeadCf
 	end
 
 	EnableArmamentHaki()
 	if (headPart.Position - hrp.Position).Magnitude <= (Config.Range or 185) then
-		AttackEngine.AttackModel(model, headPart, Config.Range)
+		local lockCf = dist <= 45 and aboveHeadCf or nil
+		AttackEngine.AttackModel(model, headPart, Config.Range, lockCf)
 	end
 end
 
@@ -2266,6 +2297,7 @@ SN = loadstring(game:HttpGet("https://scriptnow.net/ui/v1.luau"))()
 local serverAlive = true
 local Window, fallbackFrame = nil, nil
 local statusLabels = {}
+local uiVisibleState = true
 
 function SafeSetLabel(lbl, text, color)
 	if not lbl then return end
@@ -2274,6 +2306,47 @@ function SafeSetLabel(lbl, text, color)
 		elseif type(lbl.Set) == "function" then lbl:Set(text)
 		elseif lbl.Text ~= nil then lbl.Text = text end
 	end)
+end
+
+function FindExternalScreenGuis()
+	local list = {}
+	for _, root in ipairs(Core.GetGuiRoots()) do
+		for _, obj in ipairs(root:GetChildren()) do
+			if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and obj.Name ~= "TawxmFallbackUI" then
+				table.insert(list, obj)
+			end
+		end
+	end
+	return list
+end
+
+function SetWindowVisible(state)
+	uiVisibleState = (state == true)
+	if fallbackFrame then fallbackFrame.Visible = uiVisibleState end
+	if Window then
+		local handled = false
+		for _, fnName in ipairs(uiVisibleState and { "Show", "Open", "Maximize", "Restore", "Toggle" } or { "Hide", "Close", "Minimize", "Toggle" }) do
+			local fn = Window[fnName]
+			if type(fn) == "function" then
+				local ok = pcall(fn, Window)
+				if ok then
+					if fnName ~= "Toggle" then handled = true end
+					break
+				end
+			end
+		end
+		pcall(function()
+			if Window.Visible ~= nil then Window.Visible = uiVisibleState; handled = true end
+			if Window.Root and Window.Root.Visible ~= nil then Window.Root.Visible = uiVisibleState; handled = true end
+			if Window.MainFrame and Window.MainFrame.Visible ~= nil then Window.MainFrame.Visible = uiVisibleState; handled = true end
+			if Window.Container and Window.Container.Visible ~= nil then Window.Container.Visible = uiVisibleState; handled = true end
+		end)
+		if not handled then
+			for _, sg in ipairs(FindExternalScreenGuis()) do
+				pcall(function() sg.Enabled = uiVisibleState end)
+			end
+		end
+	end
 end
 
 if SN and type(SN.CreateWindow) == "function" then
@@ -2287,7 +2360,7 @@ if SN and type(SN.CreateWindow) == "function" then
 			Accent = Color3.fromRGB(79, 140, 255),
 			ConfigFolder = "tawxm_HopBoss_" .. tostring(LocalPlayer.UserId),
 			AutoSave = true,
-			OnClose = function() serverAlive = false end,
+			OnClose = function() serverAlive = false; uiVisibleState = false end,
 		})
 	end)
 	if okWin and win then
@@ -2660,11 +2733,8 @@ else
 	fallbackFrame = box
 end
 
-ToggleWindowUI = function()
-	if fallbackFrame then fallbackFrame.Visible = not fallbackFrame.Visible; return end
-	if Window and type(Window.Toggle) == "function" then
-		pcall(function() Window:Toggle() end)
-	end
+function ToggleWindowUI()
+	SetWindowVisible(not uiVisibleState)
 end
 
 SyncAutoLoadQueue(); BoatNav.Sync()
