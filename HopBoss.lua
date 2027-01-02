@@ -1885,6 +1885,7 @@ end
 local function SkipFailedJobAndHop(reason)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer, queuedForCurrentTeleport = false, false, false, false
+	envStore.__TAWXM_RUNNING__ = false
 	noServerRetryAt = os.clock() + 3
 	hopGeneration = hopGeneration + 1
 	SetHopNotice(reason or "Hop failed", NOTICE_TTL)
@@ -2186,15 +2187,19 @@ local function FormatHMS(sec)
 	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
 end
 
-local FLUENT_URL = "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"
-
-local function FetchFluent()
-	local raw = HttpGetSafe(FLUENT_URL)
-	if raw and #raw > 500 then
-		local okLoad, lib = pcall(function() return loadstring(raw)() end)
-		if okLoad and type(lib) == "table" and type(lib.CreateWindow) == "function" then return lib end
+local function LoadFluentLibrary()
+	local okRaw, raw = pcall(function()
+		return game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua")
+	end)
+	if not okRaw or type(raw) ~= "string" or raw == "" then
+		raw = HttpGetSafe("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua")
 	end
-	return nil
+	if type(raw) ~= "string" or raw == "" then return nil end
+	local okFn, fn = pcall(loadstring, raw)
+	if not okFn or type(fn) ~= "function" then return nil end
+	local okLib, lib = pcall(fn)
+	if not okLib or type(lib) ~= "table" or type(lib.CreateWindow) ~= "function" then return nil end
+	return lib
 end
 
 local function SafeCreateTab(win, title, icon)
@@ -2214,159 +2219,7 @@ end
 local FluentWindow = nil
 local statusLabels = {}
 
-local function BuildFallbackUI()
-	local parentGui = LocalPlayer:WaitForChild("PlayerGui")
-	local sg = Instance.new("ScreenGui")
-	sg.Name = "TawxmFallbackUI"
-	sg.ResetOnSpawn = false
-	sg.DisplayOrder = 998
-	sg.Parent = parentGui
-
-	local win = Instance.new("Frame")
-	win.Size = UDim2.fromOffset(460, 310)
-	win.Position = UDim2.fromScale(0.5, 0.5)
-	win.AnchorPoint = Vector2.new(0.5, 0.5)
-	win.BackgroundColor3 = Color3.fromRGB(14, 20, 30)
-	win.BorderSizePixel = 0
-	win.Parent = sg
-	Instance.new("UICorner", win).CornerRadius = UDim.new(0, 8)
-	local st = Instance.new("UIStroke", win)
-	st.Color = Color3.fromRGB(30, 144, 255)
-	st.Thickness = 1.2
-
-	local header = Instance.new("TextLabel", win)
-	header.Size = UDim2.new(1, -12, 0, 28)
-	header.Position = UDim2.fromOffset(10, 4)
-	header.BackgroundTransparency = 1
-	header.Font = Enum.Font.GothamBold
-	header.TextSize = 13
-	header.TextXAlignment = Enum.TextXAlignment.Left
-	header.TextColor3 = Color3.fromRGB(224, 242, 254)
-	header.Text = "tawxm  |  NgThanhTam"
-
-	local tabBar = Instance.new("Frame", win)
-	tabBar.Size = UDim2.new(1, -12, 0, 26)
-	tabBar.Position = UDim2.fromOffset(6, 34)
-	tabBar.BackgroundTransparency = 1
-	local tabLayout = Instance.new("UIListLayout", tabBar)
-	tabLayout.FillDirection = Enum.FillDirection.Horizontal
-	tabLayout.Padding = UDim.new(0, 4)
-
-	local body = Instance.new("ScrollingFrame", win)
-	body.Size = UDim2.new(1, -12, 1, -70)
-	body.Position = UDim2.fromOffset(6, 64)
-	body.BackgroundColor3 = Color3.fromRGB(20, 28, 42)
-	body.BorderSizePixel = 0
-	body.ScrollBarThickness = 4
-	body.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	Instance.new("UICorner", body).CornerRadius = UDim.new(0, 6)
-	local bodyLayout = Instance.new("UIListLayout", body)
-	bodyLayout.Padding = UDim.new(0, 5)
-	local pad = Instance.new("UIPadding", body)
-	pad.PaddingTop = UDim.new(0, 6); pad.PaddingLeft = UDim.new(0, 6); pad.PaddingRight = UDim.new(0, 6)
-
-	local pages = {}
-	local function makePage(name)
-		local p = Instance.new("Frame", body)
-		p.Name = name
-		p.Size = UDim2.new(1, 0, 0, 0)
-		p.AutomaticSize = Enum.AutomaticSize.Y
-		p.BackgroundTransparency = 1
-		p.Visible = false
-		local l = Instance.new("UIListLayout", p)
-		l.Padding = UDim.new(0, 5)
-		pages[name] = p
-
-		local btn = Instance.new("TextButton", tabBar)
-		btn.Size = UDim2.fromOffset(72, 24)
-		btn.BackgroundColor3 = Color3.fromRGB(26, 38, 58)
-		btn.Font = Enum.Font.GothamBold
-		btn.TextSize = 10
-		btn.TextColor3 = Color3.fromRGB(203, 213, 225)
-		btn.Text = name
-		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
-		btn.MouseButton1Click:Connect(function()
-			for k, pg in pairs(pages) do pg.Visible = (k == name) end
-		end)
-		return p
-	end
-
-	local function addToggle(page, key, title, cb)
-		local row = Instance.new("TextButton", page)
-		row.Size = UDim2.new(1, 0, 0, 28)
-		row.BackgroundColor3 = Color3.fromRGB(30, 42, 62)
-		row.Font = Enum.Font.GothamBold
-		row.TextSize = 11
-		row.TextXAlignment = Enum.TextXAlignment.Left
-		row.TextColor3 = Color3.fromRGB(241, 245, 249)
-		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
-		local function render(v)
-			row.Text = "  " .. title .. ": " .. (v and "ON" or "OFF")
-			row.BackgroundColor3 = v and Color3.fromRGB(20, 90, 150) or Color3.fromRGB(30, 42, 62)
-		end
-		render(Config[key] == true)
-		row.MouseButton1Click:Connect(function()
-			local nv = not (Config[key] == true)
-			Config[key] = nv; render(nv); MarkConfigDirty(false)
-			if cb then pcall(cb, nv) end
-		end)
-		UI_Toggles[key] = function(v) render(v == true) end
-	end
-
-	local function addInfo(page, id, title)
-		local lbl = Instance.new("TextLabel", page)
-		lbl.Size = UDim2.new(1, 0, 0, 26)
-		lbl.BackgroundColor3 = Color3.fromRGB(26, 36, 52)
-		lbl.Font = Enum.Font.Gotham
-		lbl.TextSize = 11
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.TextColor3 = Color3.fromRGB(186, 230, 253)
-		lbl.Text = "  " .. title .. ": Checking..."
-		Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 5)
-		statusLabels[id] = { lbl = lbl, title = title }
-	end
-
-	local pStatus = makePage("Status")
-	local pHop = makePage("Hop")
-	local pFarm = makePage("Farm")
-	local pEsp = makePage("ESP")
-	local pSet = makePage("Setting")
-	pStatus.Visible = true
-
-	addInfo(pStatus, "Moon", "Moon")
-	addInfo(pStatus, "Time", "Server Uptime")
-	addInfo(pStatus, "Chalice", "Fist / Chalice")
-	addInfo(pStatus, "Raid", "Raid Castle")
-	addInfo(pStatus, "Cake", "Cake Spawner")
-	addInfo(pStatus, "Players", "Players")
-
-	addToggle(pHop, "AutoHop", "Auto Hop", function(v)
-		SetTopBarWorking(v or hopInFlight)
-		if v then CheckBossSeaMismatch(Config.HopTarget, false); task.spawn(function() HopToServer(Config.HopTarget, true) end) end
-	end)
-	addToggle(pFarm, "AutoFarmTarget", "Auto Farm Target")
-	addToggle(pFarm, "AutoPirate", "Auto Raid Pirate")
-	addToggle(pFarm, "TweenToMirage", "Tween Mirage")
-	addToggle(pFarm, "AutoPullLever", "Auto Pull Lever")
-	addToggle(pFarm, "AutoYamaHop", "Auto Yama")
-	addToggle(pFarm, "AutoTushitaHop", "Auto Tushita")
-	addToggle(pFarm, "AutoBuyHakiColor", "Auto Buy Haki")
-	addToggle(pEsp, "EspPlayers", "Player ESP", RefreshESP)
-	addToggle(pEsp, "EspBosses", "Boss ESP", RefreshESP)
-	addToggle(pEsp, "EspMirageGear", "Mirage ESP", RefreshESP)
-	addToggle(pSet, "AutoLoadScript", "Auto Load Script", SyncAutoLoadQueue)
-	addToggle(pSet, "UseIslandPortals", "Use Island Portals")
-	addToggle(pSet, "UseBoatForSeaEvent", "Use Boat Sea Event")
-	addToggle(pSet, "WalkOnWater", "Walk on Water")
-	addToggle(pSet, "FastAttack", "Fast Attack", SyncAttackEngineConfig)
-	addToggle(pSet, "AutoEquipWhenFarming", "Auto Equip", SyncAttackEngineConfig)
-	addToggle(pSet, "DoubleDamage", "Double Damage")
-
-	ToggleWindowUI = function() win.Visible = not win.Visible end
-end
-
-local Fluent = FetchFluent()
-local fluentOk = false
+local Fluent = LoadFluentLibrary()
 if Fluent then
 	local okWin, win = pcall(function()
 		return Fluent:CreateWindow({
@@ -2380,7 +2233,6 @@ if Fluent then
 		})
 	end)
 	if okWin and win then
-		fluentOk = true
 		FluentWindow = win
 		local Tabs = {
 			Status = SafeCreateTab(win, "Server Status", "activity"),
@@ -2486,10 +2338,8 @@ if Fluent then
 		end
 		pcall(function() win:SelectTab(1) end)
 	end
-end
-
-if not fluentOk then
-	pcall(BuildFallbackUI)
+else
+	warn("[tawxm] Fluent load failed")
 end
 
 UpdateServerStatusTab = function()
@@ -2511,10 +2361,7 @@ UpdateServerStatusTab = function()
 	}
 	for k, v in pairs(vals) do
 		local slot = statusLabels[k]
-		if slot then
-			if slot.para then SafeSetPara(slot.para, v) end
-			if slot.lbl then slot.lbl.Text = "  " .. slot.title .. ": " .. v end
-		end
+		if slot and slot.para then SafeSetPara(slot.para, v) end
 	end
 end
 task.defer(UpdateServerStatusTab)
