@@ -7,6 +7,7 @@ local TeleportService = game:GetService("TeleportService")
 local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
+local TweenService = game:GetService("TweenService")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
@@ -29,7 +30,7 @@ local MY_SCRIPT_GEN = envStore.__TAWXM_GEN__
 do
 	local pg = LocalPlayer:FindFirstChild("PlayerGui")
 	if pg then
-		for _, name in ipairs({ "TawxmTopBar", "TawxmESP" }) do
+		for _, name in ipairs({ "TawxmTopBar", "TawxmESP", "AutoThuyen" }) do
 			local old = pg:FindFirstChild(name)
 			if old then pcall(function() old:Destroy() end) end
 		end
@@ -63,6 +64,7 @@ local CAKE_QUEEN_CUTSCENE_WAIT = 12
 local CURSED_SHIP_ENTER_POS = Vector3.new(-6501.80, 85.01, -123.81)
 local CURSED_SHIP_EXIT_POS = Vector3.new(921.78, 125.54, 32843.11)
 local BLUE_GEAR_MESH_ID = "10153114969"
+local TIKI_BOAT_DEALER_POS = Vector3.new(-16192.6, 11.1, 1741.5)
 local TIKI_BOAT_DEALER_FALLBACK = Vector3.new(-16930.0, 12.0, 320.0)
 local WATER_SURFACE_Y = 0.0
 
@@ -126,7 +128,6 @@ local Config = {
 	AutoTushitaHop = false,
 	AutoPullLever = false,
 	AutoLoadScript = true,
-	ScriptUrl = "",
 	FastAttack = true,
 	DoubleDamage = false,
 	WeaponType = "Melee",
@@ -144,6 +145,7 @@ local Config = {
 	UseIslandPortals = true,
 	PortalMinDist = 1400,
 	UseBoatForSeaEvent = false,
+	WalkOnWater = false,
 
 	EspPlayers = false,
 	EspBosses = false,
@@ -208,31 +210,52 @@ local function HttpGetSafe(url)
 		local ok, r = pcall(syn.request, { Url = url, Method = "GET", Headers = headers })
 		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
 	end
-	if type(request) == "function" then
-		local ok, r = pcall(request, { Url = url, Method = "GET", Headers = headers })
-		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
-	end
 	if type(http) == "table" and type(http.request) == "function" then
 		local ok, r = pcall(http.request, { Url = url, Method = "GET", Headers = headers })
 		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
 	end
-	local ok, raw = pcall(function() return game:HttpGet(url) end)
+	if type(request) == "function" then
+		local ok, r = pcall(request, { Url = url, Method = "GET", Headers = headers })
+		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
+	end
+	if type(http_request) == "function" then
+		local ok, r = pcall(http_request, { Url = url, Method = "GET", Headers = headers })
+		if ok and type(r) == "table" and type(r.Body) == "string" and r.Body ~= "" then return r.Body end
+	end
+	local ok, raw = pcall(function() return game:HttpGet(url, true) end)
 	if ok and type(raw) == "string" and raw ~= "" then return raw end
+	local ok2, raw2 = pcall(function() return game:HttpGet(url) end)
+	if ok2 and type(raw2) == "string" and raw2 ~= "" then return raw2 end
 	return nil
 end
 
-local function ResolveToggleImageAsset()
-	local fileName = "tawxm_toggle_btn.png"
-	local body = HttpGetSafe(TOGGLE_IMAGE_URL)
-	if body and #body > 128 and type(writefile) == "function" then
-		pcall(function() writefile(fileName, body) end)
-		if typeof(getcustomasset) == "function" then
-			local ok, asset = pcall(getcustomasset, fileName)
-			if ok and type(asset) == "string" and asset ~= "" then return asset end
+local function ToCustomAsset(path)
+	local assetFn = (type(getcustomasset) == "function" and getcustomasset)
+		or (type(getsynasset) == "function" and getsynasset)
+	if not assetFn then return nil end
+	local ok, asset = pcall(assetFn, path)
+	if ok and type(asset) == "string" and asset ~= "" then return asset end
+	return nil
+end
+
+local function LoadToggleImageFromHttps()
+	local filePaths = { "tawxm_toggle_btn.png", "tawxm_btn.png" }
+	if type(isfile) == "function" then
+		for _, p in ipairs(filePaths) do
+			if isfile(p) then
+				local cached = ToCustomAsset(p)
+				if cached then return cached end
+			end
 		end
-		if type(getsynasset) == "function" then
-			local ok, asset = pcall(getsynasset, fileName)
-			if ok and type(asset) == "string" and asset ~= "" then return asset end
+	end
+	local bytes = HttpGetSafe(TOGGLE_IMAGE_URL)
+	if bytes and #bytes > 200 and type(writefile) == "function" then
+		for _, p in ipairs(filePaths) do
+			local okWrite = pcall(writefile, p, bytes)
+			if okWrite then
+				local asset = ToCustomAsset(p)
+				if asset then return asset end
+			end
 		end
 	end
 	return TOGGLE_FALLBACK_ASSET_ID
@@ -409,7 +432,7 @@ local function SetNoClipCached()
 	end
 end
 
--- Sàn đi trên mặt nước để tween tới NPC mua thuyền không bị chìm xuống nước
+-- Sàn Walk on Water: chỉ hoạt động khi bật Config.WalkOnWater
 local waterWalkPart = nil
 local function EnsureWaterWalkPart()
 	if waterWalkPart and waterWalkPart.Parent == workspace then return waterWalkPart end
@@ -426,7 +449,7 @@ local function EnsureWaterWalkPart()
 end
 
 local function UpdateWaterWalk(pos, active)
-	if not active then
+	if not Config.WalkOnWater or not active then
 		if waterWalkPart then waterWalkPart.Position = Vector3.new(0, -5000, 0) end
 		return
 	end
@@ -444,6 +467,20 @@ local function UpdateWaterWalk(pos, active)
 	end
 	p.CFrame = CFrame.new(pos.X, surfaceY - 0.5, pos.Z)
 end
+
+task.spawn(function()
+	while envStore.__TAWXM_GEN__ == MY_SCRIPT_GEN do
+		task.wait(0.08)
+		if Config.WalkOnWater then
+			local _, _, hrp = GetCharState()
+			if hrp then
+				UpdateWaterWalk(hrp.Position, true)
+			end
+		elseif waterWalkPart and waterWalkPart.Position.Y > -4000 then
+			waterWalkPart.Position = Vector3.new(0, -5000, 0)
+		end
+	end
+end)
 
 local function GetBackpack()
 	local bp = LocalPlayer:FindFirstChildOfClass("Backpack") or LocalPlayer:FindFirstChild("Backpack")
@@ -625,7 +662,24 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 	return true
 end
 
-local boatState = { lastBuyAt = 0, lastSeatAt = 0, avoidYaw = 0 }
+local boatState = { lastBuyAt = 0, lastSeatAt = 0, lastAngle = 0, lastPos = nil, lastCheck = 0, reverseUntil = 0, reverseTurn = 1, inputHooked = false, throttle = 0, steer = 0 }
+
+local function HookBoatInput()
+	if boatState.inputHooked then return end
+	local ok, boatInput = pcall(function()
+		return require(ReplicatedStorage.Controllers.BoatController.Input)
+	end)
+	if ok and type(boatInput) == "table" and type(boatInput.sampleAxes) == "function" then
+		local orig = boatInput.sampleAxes
+		boatInput.sampleAxes = function(...)
+			if Config.UseBoatForSeaEvent and (boatState.throttle ~= 0 or boatState.steer ~= 0) then
+				return boatState.throttle, boatState.steer
+			end
+			return orig(...)
+		end
+		boatState.inputHooked = true
+	end
+end
 
 local function FindTikiBoatDealer()
 	local npcs = workspace:FindFirstChild("NPCs")
@@ -640,18 +694,20 @@ local function FindTikiBoatDealer()
 			end
 		end
 	end
-	return TIKI_BOAT_DEALER_FALLBACK
+	return TIKI_BOAT_DEALER_POS or TIKI_BOAT_DEALER_FALLBACK
 end
 
 local function FindOwnedBoatSeat()
-	for _, root in ipairs({ workspace:FindFirstChild("Boats"), workspace }) do
+	local boatsFolder = workspace:FindFirstChild("Boats")
+	for _, root in ipairs({ boatsFolder, workspace }) do
 		if root then
 			for _, obj in ipairs(root:GetChildren()) do
 				if obj:IsA("Model") then
 					local seat = obj:FindFirstChildWhichIsA("VehicleSeat", true)
 					if seat then
 						local owner = obj:FindFirstChild("Owner") or obj:GetAttribute("Owner")
-						if not owner or tostring(owner) == LocalPlayer.Name or (seat.Occupant and seat.Occupant.Parent == LocalPlayer.Character) then
+						local ownerName = owner and (typeof(owner) == "Instance" and tostring(owner.Value) or tostring(owner)) or nil
+						if not ownerName or ownerName == LocalPlayer.Name or (seat.Occupant and seat.Occupant.Parent == LocalPlayer.Character) then
 							return obj, seat
 						end
 					end
@@ -662,70 +718,96 @@ local function FindOwnedBoatSeat()
 	return nil, nil
 end
 
-local function BuyBoatForSea()
+local function BuyBoatForSea(preferredName)
 	local now = os.clock()
 	if (now - boatState.lastBuyAt) < 3.0 then return end
 	boatState.lastBuyAt = now
-	for _, boatName in ipairs({ "Guardian", "Lantern", "Dinghy", "Sloop", "Caravel" }) do
+	local list = preferredName and { preferredName, "Guardian", "Lantern", "Dinghy", "Sloop", "Caravel" }
+		or { "Sleigh", "Guardian", "Lantern", "Dinghy", "Sloop", "Caravel" }
+	for _, boatName in ipairs(list) do
 		local ok = pcall(function() InvokeCommF("BuyBoat", boatName) end)
 		if ok then break end
 	end
 end
 
-local function ComputeObstacleAvoidDir(originPos, toTargetPos)
-	local flatDir = Vector3.new(toTargetPos.X - originPos.X, 0, toTargetPos.Z - originPos.Z)
-	if flatDir.Magnitude < 0.01 then return Vector3.zero end
-	flatDir = flatDir.Unit
-	local rightVec = Vector3.new(-flatDir.Z, 0, flatDir.X)
+local function ComputeObstacleAvoidDir(boatModel, cf, toTargetPos)
+	local fwd = cf.LookVector * Vector3.new(1, 0, 1)
+	if fwd.Magnitude < 0.01 then fwd = Vector3.new(0, 0, -1) end
+	fwd = fwd.Unit
+
+	local want = (toTargetPos - cf.Position) * Vector3.new(1, 0, 1)
+	if want.Magnitude < 0.01 then return fwd, 600, 0 end
+	local distToGoal = want.Magnitude
+	want = want.Unit
+
+	local ignoreList = { boatModel, LocalPlayer.Character, waterWalkPart }
+	local mirageModel = FindMirageIsland()
+	if mirageModel and distToGoal < 700 then table.insert(ignoreList, mirageModel) end
 
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	local filter = {}
-	if LocalPlayer.Character then table.insert(filter, LocalPlayer.Character) end
-	if waterWalkPart then table.insert(filter, waterWalkPart) end
-	local boat = select(1, FindOwnedBoatSeat())
-	if boat then table.insert(filter, boat) end
-	params.FilterDescendantsInstances = filter
+	params.FilterDescendantsInstances = ignoreList
+	params.IgnoreWater = true
+	params.RespectCanCollide = true
 
-	local checkDirs = { flatDir, (flatDir + rightVec * 0.45).Unit, (flatDir - rightVec * 0.45).Unit }
-	local hitCenter, hitRight, hitLeft = false, false, false
-	for i, d in ipairs(checkDirs) do
-		if workspace:Raycast(originPos + Vector3.new(0, 4, 0), d * 95, params) then
-			if i == 1 then hitCenter = true elseif i == 2 then hitRight = true else hitLeft = true end
+	local threats = {}
+	for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder then
+			for _, m in ipairs(folder:GetChildren()) do
+				if m:IsA("Model") then
+					local rel = (m:GetPivot().Position - cf.Position) * Vector3.new(1, 0, 1)
+					if rel.Magnitude > 1 and rel.Magnitude < 900 then table.insert(threats, rel) end
+				end
+			end
 		end
 	end
 
-	if hitCenter or hitRight or hitLeft then
-		if hitRight and not hitLeft then boatState.avoidYaw = -0.65
-		elseif hitLeft and not hitRight then boatState.avoidYaw = 0.65
-		else boatState.avoidYaw = (boatState.avoidYaw == 0) and 0.75 or -boatState.avoidYaw end
-	else
-		boatState.avoidYaw = boatState.avoidYaw * 0.85
-		if math.abs(boatState.avoidYaw) < 0.05 then boatState.avoidYaw = 0 end
+	local scanDist = math.clamp(distToGoal, 250, 650)
+	local bestAngle, bestScore, bestClear = 0, -math.huge, 0
+	for angle = -135, 135, 15 do
+		local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(fwd)
+		local right = Vector3.new(-dir.Z, 0, dir.X)
+		local clear = scanDist
+		for _, offset in ipairs({ -32, -16, 0, 16, 32 }) do
+			local origin = cf.Position + right * offset + Vector3.new(0, 5, 0)
+			local hit = workspace:Raycast(origin, dir * scanDist, params)
+			if hit then clear = math.min(clear, hit.Distance) end
+		end
+		local score = (clear / scanDist) * 2.6 + dir:Dot(want) * 1.4 - math.abs(angle - boatState.lastAngle) / 280
+		if clear < 120 then score -= 5.0 elseif clear < 220 then score -= 2.2 end
+		for _, rel in ipairs(threats) do
+			local toward = dir:Dot(rel.Unit)
+			if toward > 0.35 then score -= toward * ((900 - rel.Magnitude) / 180) end
+		end
+		if score > bestScore then bestAngle, bestScore, bestClear = angle, score, clear end
 	end
-
-	local cosA, sinA = math.cos(boatState.avoidYaw), math.sin(boatState.avoidYaw)
-	return Vector3.new(flatDir.X * cosA - flatDir.Z * sinA, 0, flatDir.X * sinA + flatDir.Z * cosA).Unit
+	boatState.lastAngle = boatState.lastAngle + (bestAngle - boatState.lastAngle) * 0.55
+	local steer = math.clamp(-boatState.lastAngle / 42, -1, 1)
+	local outDir = CFrame.Angles(0, math.rad(boatState.lastAngle), 0):VectorToWorldSpace(fwd).Unit
+	return outDir, bestClear, steer
 end
 
 local function StepBoatTravelToPos(targetPos, label, dt)
 	if not Config.UseBoatForSeaEvent or not targetPos then
-		UpdateWaterWalk(Vector3.zero, false)
+		boatState.throttle, boatState.steer = 0, 0
 		return false
 	end
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return false end
-	if (hrp.Position - targetPos).Magnitude <= 220 then
-		UpdateWaterWalk(Vector3.zero, false)
+	if (hrp.Position - targetPos).Magnitude <= 260 then
+		boatState.throttle, boatState.steer = 0, 0
 		return false
 	end
 	if TrySmartPortalTravel(targetPos, "Go to Tiki", dt) then return true end
 
+	HookBoatInput()
+
 	local boat, seat = FindOwnedBoatSeat()
 	if not boat or not seat then
+		boatState.throttle, boatState.steer = 0, 0
 		local dealerPos = FindTikiBoatDealer()
 		local dDealer = (hrp.Position - dealerPos).Magnitude
-		UpdateWaterWalk(hrp.Position, true)
 		if dDealer > 14 then
 			local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 			questStatusLabel = "Boat Dealer"; SetTopBarStatus(questStatusLabel, 4)
@@ -736,16 +818,16 @@ local function StepBoatTravelToPos(targetPos, label, dt)
 			hrp.CFrame = CFrame.lookAt(nextPos, goalPos)
 			return true
 		end
-		questStatusLabel = "Buy Boat"; SetTopBarStatus(questStatusLabel, 4)
-		BuyBoatForSea()
+		questStatusLabel = "Buy Sleigh"; SetTopBarStatus(questStatusLabel, 4)
+		BuyBoatForSea("Sleigh")
 		return true
 	end
 
-	if hum.SeatPart ~= seat then
+	if hum.SeatPart ~= seat and seat:GetAttribute("ServerSeatOccupant") ~= LocalPlayer.UserId then
+		boatState.throttle, boatState.steer = 0, 0
 		local seatPos = seat.Position + Vector3.new(0, 2.5, 0)
 		local dSeat = (hrp.Position - seatPos).Magnitude
 		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-		UpdateWaterWalk(seatPos, true)
 		questStatusLabel = "Fly To Seat"; SetTopBarStatus(questStatusLabel, 4)
 		SetNoClipCached()
 		hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
@@ -759,21 +841,44 @@ local function StepBoatTravelToPos(targetPos, label, dt)
 		local now = os.clock()
 		if (now - boatState.lastSeatAt) >= 0.35 then
 			boatState.lastSeatAt = now
+			local net = ReplicatedStorage:FindFirstChild("Modules")
+			net = net and net:FindFirstChild("Net")
+			local seatRemote = net and net:FindFirstChild("RE/ServerSeat")
+			if seatRemote then pcall(function() seatRemote:FireServer("Sit", seat) end) end
 			pcall(function() seat:Sit(hum) end)
 		end
 		return true
 	end
 
-	UpdateWaterWalk(Vector3.zero, false)
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
 	local boatRoot = boat.PrimaryPart or seat
-	local steerDir = ComputeObstacleAvoidDir(boatRoot.Position, targetPos)
+	local steerDir, clear, steer = ComputeObstacleAvoidDir(boat, seat.CFrame, targetPos)
+	local now = os.clock()
+	if not boatState.lastPos then boatState.lastPos, boatState.lastCheck = seat.Position, now end
+	if now - boatState.lastCheck > 3.5 then
+		if (seat.Position - boatState.lastPos).Magnitude < 20 then
+			boatState.reverseUntil = now + 2.8
+			boatState.reverseTurn = (steer >= 0) and -1 or 1
+		end
+		boatState.lastPos, boatState.lastCheck = seat.Position, now
+	end
+
 	local speed = math.max(Config.GlideSpeed, 190)
-	local moveVec = Vector3.new(steerDir.X * speed, 0, steerDir.Z * speed)
-	seat.AssemblyLinearVelocity = moveVec
-	seat.Throttle = 1
-	boat:PivotTo(CFrame.lookAt(boatRoot.Position + moveVec * realDt, boatRoot.Position + Vector3.new(steerDir.X * 40, 0, steerDir.Z * 40)))
-	questStatusLabel = "Boat -> " .. tostring(label or "Sea"); SetTopBarStatus(questStatusLabel, 4)
+	if now < boatState.reverseUntil or clear < 55 then
+		boatState.throttle, boatState.steer = -1, boatState.reverseTurn
+		local moveVec = Vector3.new(-steerDir.X * speed * 0.7, 0, -steerDir.Z * speed * 0.7)
+		seat.AssemblyLinearVelocity = moveVec
+		seat.Throttle = -1
+		questStatusLabel = "Dodge Rock " .. tostring(label or "Sea")
+	else
+		boatState.throttle, boatState.steer = 1, steer
+		local moveVec = Vector3.new(steerDir.X * speed, 0, steerDir.Z * speed)
+		seat.AssemblyLinearVelocity = moveVec
+		seat.Throttle = 1
+		boat:PivotTo(CFrame.lookAt(boatRoot.Position + moveVec * realDt, boatRoot.Position + Vector3.new(steerDir.X * 40, 0, steerDir.Z * 40)))
+		questStatusLabel = "Boat -> " .. tostring(label or "Sea")
+	end
+	SetTopBarStatus(questStatusLabel, 4)
 	return true
 end
 
@@ -937,7 +1042,7 @@ local function CheckEventOrNpcPresent(targetName)
 	return false, nil
 end
 
--- Auto-sizing Pill (co giãn chiều ngang theo chữ) + Hold-to-Drag Toggle Button
+-- Auto-sizing Pill có animation kéo giãn mượt + Nút bật tắt tải HTTPS (viền xanh cố định)
 local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
 do
@@ -946,13 +1051,21 @@ do
 	sg.Name = "TawxmTopBar"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true; sg.DisplayOrder = 999
 	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; sg.Parent = parentGui
 
-	local toggleImage = ResolveToggleImageAsset()
-
 	local toggleBtn = Instance.new("ImageButton")
-	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5); toggleBtn.Position = UDim2.new(0, 10, 0.5, 0)
-	toggleBtn.Size = UDim2.fromOffset(54, 54); toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
-	toggleBtn.AutoButtonColor = false; toggleBtn.ScaleType = Enum.ScaleType.Crop
-	toggleBtn.Active = true; toggleBtn.Image = toggleImage; toggleBtn.Parent = sg
+	toggleBtn.Name = "TawxmToggleBtn"
+	toggleBtn.AnchorPoint = Vector2.new(0, 0.5)
+	toggleBtn.Position = UDim2.new(0, 10, 0.5, 0)
+	toggleBtn.Size = UDim2.fromOffset(54, 54)
+	toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
+	toggleBtn.BackgroundTransparency = 0
+	toggleBtn.AutoButtonColor = false
+	toggleBtn.ScaleType = Enum.ScaleType.Crop
+	toggleBtn.Active = true
+	toggleBtn.ImageColor3 = Color3.new(1, 1, 1)
+	toggleBtn.ImageTransparency = 0
+	toggleBtn.ZIndex = 5
+	toggleBtn.Image = TOGGLE_FALLBACK_ASSET_ID
+	toggleBtn.Parent = sg
 	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
 
 	local idleGrad = ColorSequence.new({
@@ -968,42 +1081,65 @@ do
 		ColorSequenceKeypoint.new(1.00, Color3.fromRGB(202, 138, 4)),
 	})
 
-	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 2.2; btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	btnStroke.Color = Color3.fromRGB(255, 255, 255); btnStroke.Parent = toggleBtn
-	local borderGrad = Instance.new("UIGradient"); borderGrad.Color = idleGrad; borderGrad.Parent = btnStroke
+	local btnStroke = Instance.new("UIStroke")
+	btnStroke.Thickness = 2.2
+	btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	btnStroke.Color = Color3.fromRGB(255, 255, 255)
+	btnStroke.Parent = toggleBtn
+	local borderGrad = Instance.new("UIGradient")
+	borderGrad.Color = idleGrad
+	borderGrad.Parent = btnStroke
 
 	local fallbackLbl = Instance.new("TextLabel")
-	fallbackLbl.Size = UDim2.fromScale(1, 1); fallbackLbl.BackgroundTransparency = 1
-	fallbackLbl.Font = Enum.Font.GothamBold; fallbackLbl.TextSize = 14; fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
-	fallbackLbl.Text = "UI"; fallbackLbl.Visible = false; fallbackLbl.Parent = toggleBtn
+	fallbackLbl.Size = UDim2.fromScale(1, 1)
+	fallbackLbl.BackgroundTransparency = 1
+	fallbackLbl.Font = Enum.Font.GothamBold
+	fallbackLbl.TextSize = 14
+	fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
+	fallbackLbl.Text = "UI"
+	fallbackLbl.ZIndex = 4
+	fallbackLbl.Visible = false
+	fallbackLbl.Parent = toggleBtn
 
 	task.spawn(function()
+		local asset = LoadToggleImageFromHttps()
+		if not toggleBtn.Parent then return end
+		if asset and asset ~= "" then
+			toggleBtn.Image = asset
+		end
 		for _ = 1, 12 do
-			task.wait(0.35)
+			task.wait(0.25)
 			if not toggleBtn.Parent then return end
 			if toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero then
-				fallbackLbl.Visible = false; return
+				fallbackLbl.Visible = false
+				return
 			end
 		end
-		if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
-			if toggleBtn.Image ~= TOGGLE_FALLBACK_ASSET_ID then
-				toggleBtn.Image = TOGGLE_FALLBACK_ASSET_ID
-				task.wait(1.0)
-			end
-			if not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero then
+		if toggleBtn.Parent then
+			toggleBtn.Image = TOGGLE_FALLBACK_ASSET_ID
+			task.wait(0.8)
+			if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
 				fallbackLbl.Visible = true
+			else
+				fallbackLbl.Visible = false
 			end
 		end
 	end)
 
 	local frame = Instance.new("Frame")
-	frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0); frame.Position = UDim2.new(0.5, 0, 0, 6)
+	frame.Name = "Pill"
+	frame.AnchorPoint = Vector2.new(0.5, 0)
+	frame.Position = UDim2.new(0.5, 0, 0, 6)
 	frame.Size = UDim2.fromOffset(120, 32)
-	frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30); frame.BackgroundTransparency = 0.08; frame.Parent = sg
+	frame.ClipsDescendants = true
+	frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
+	frame.BackgroundTransparency = 0.08
+	frame.Parent = sg
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
 
 	local pillPadding = Instance.new("UIPadding")
-	pillPadding.PaddingLeft = UDim.new(0, 10); pillPadding.PaddingRight = UDim.new(0, 12)
+	pillPadding.PaddingLeft = UDim.new(0, 10)
+	pillPadding.PaddingRight = UDim.new(0, 12)
 	pillPadding.Parent = frame
 
 	local pillLayout = Instance.new("UIListLayout")
@@ -1012,21 +1148,39 @@ do
 	pillLayout.Padding = UDim.new(0, 7)
 	pillLayout.Parent = frame
 
-	local pillStroke = Instance.new("UIStroke"); pillStroke.Thickness = 1.8; pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	pillStroke.Color = Color3.fromRGB(255, 255, 255); pillStroke.Parent = frame
-	local pillGrad = Instance.new("UIGradient"); pillGrad.Color = idleGrad; pillGrad.Parent = pillStroke
+	local pillStroke = Instance.new("UIStroke")
+	pillStroke.Thickness = 1.8
+	pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	pillStroke.Color = Color3.fromRGB(255, 255, 255)
+	pillStroke.Parent = frame
+
+	local pillGrad = Instance.new("UIGradient")
+	pillGrad.Color = idleGrad
+	pillGrad.Parent = pillStroke
 
 	local dot = Instance.new("Frame")
-	dot.Size = UDim2.fromOffset(8, 8); dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135)
-	dot.BorderSizePixel = 0; dot.Parent = frame
+	dot.Size = UDim2.fromOffset(8, 8)
+	dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135)
+	dot.BorderSizePixel = 0
+	dot.Parent = frame
 	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.fromOffset(80, 24)
-	lbl.BackgroundTransparency = 1; lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 11
-	lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.TextTruncate = Enum.TextTruncate.None
-	lbl.TextColor3 = Color3.fromRGB(224, 242, 254); lbl.Text = "tawxm"; lbl.Parent = frame
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.None
+	lbl.ClipsDescendants = true
+	lbl.TextColor3 = Color3.fromRGB(224, 242, 254)
+	lbl.Text = "tawxm"
+	lbl.Parent = frame
 	TopHudLabel = lbl
+
+	local pillTweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local activeFrameTween, activeLabelTween = nil, nil
+	local lastTargetW = -1
 
 	UpdatePillWidthByText = function(txt)
 		local s = tostring(txt or "tawxm")
@@ -1037,17 +1191,21 @@ do
 		local vpW = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X) or 1280
 		local maxTextW = math.max(120, vpW - 180)
 		local clampedTextW = math.clamp(math.ceil(textW) + 6, 48, maxTextW)
-		lbl.Size = UDim2.fromOffset(clampedTextW, 24)
-		frame.Size = UDim2.fromOffset(clampedTextW + 47, 32)
+		if clampedTextW == lastTargetW then return end
+		lastTargetW = clampedTextW
+
+		if activeFrameTween then activeFrameTween:Cancel() end
+		if activeLabelTween then activeLabelTween:Cancel() end
+
+		activeLabelTween = TweenService:Create(lbl, pillTweenInfo, { Size = UDim2.fromOffset(clampedTextW, 24) })
+		activeFrameTween = TweenService:Create(frame, pillTweenInfo, { Size = UDim2.fromOffset(clampedTextW + 47, 32) })
+		activeLabelTween:Play()
+		activeFrameTween:Play()
 	end
 	UpdatePillWidthByText("tawxm")
 
 	local HOLD_TO_DRAG_SEC = 0.25
-	local activeInput = nil
-	local pressClock = 0
-	local dragStartPos = Vector2.zero
-	local btnStartPos = UDim2.new()
-	local isDragging = false
+	local activeInput, pressClock, dragStartPos, btnStartPos, isDragging = nil, 0, Vector2.zero, UDim2.new(), false
 
 	toggleBtn.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -1087,7 +1245,8 @@ do
 		local rot = 0
 		while sg.Parent and envStore.__TAWXM_GEN__ == MY_SCRIPT_GEN do
 			rot = (rot + (isWorkingState and 11 or 5)) % 360
-			borderGrad.Rotation = rot; pillGrad.Rotation = (rot + 180) % 360
+			borderGrad.Rotation = rot
+			pillGrad.Rotation = (rot + 180) % 360
 			task.wait(0.03)
 		end
 	end)
@@ -1096,7 +1255,6 @@ do
 		isWorkingState = working == true
 		dot.BackgroundColor3 = isWorkingState and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(120, 125, 135)
 		pillGrad.Color = isWorkingState and workingGrad or idleGrad
-		borderGrad.Color = isWorkingState and workingGrad or idleGrad
 		lbl.TextColor3 = isWorkingState and Color3.fromRGB(254, 249, 195) or Color3.fromRGB(224, 242, 254)
 	end
 end
@@ -1132,12 +1290,28 @@ do
 	end
 
 	function AttackEngine.ClassifyTool(tool)
-		if not tool then return "Melee" end
-		local s = string.lower(tostring(tool.ToolTip or "") .. " " .. tostring(tool.Name or ""))
-		if s:find("fruit", 1, true) or s:find("blox fruit", 1, true) or s:find("kitsune", 1, true) or s:find("beast", 1, true) then return "Fruit" end
-		if s:find("gun", 1, true) or s:find("rifle", 1, true) or s:find("pistol", 1, true) or s:find("bow", 1, true) or s:find("musket", 1, true) then return "Gun" end
-		if s:find("sword", 1, true) or s:find("katana", 1, true) or s:find("blade", 1, true) then return "Sword" end
-		return "Melee"
+		if not tool or not tool:IsA("Tool") then return "Other" end
+		local tip = string.lower(tostring(tool.ToolTip or ""))
+		local name = string.lower(tostring(tool.Name or ""))
+
+		if tip == "blox fruit" or tip:find("fruit", 1, true) then return "Fruit" end
+		if tip == "sword" or tip:find("sword", 1, true) then return "Sword" end
+		if tip == "gun" or tip:find("gun", 1, true) then return "Gun" end
+		if tip == "melee" or tip:find("melee", 1, true) then return "Melee" end
+
+		if name:find("gun", 1, true) or name:find("rifle", 1, true) or name:find("pistol", 1, true) or name:find("bow", 1, true) or name:find("musket", 1, true) or name:find("bazooka", 1, true) or name:find("guitar", 1, true) then
+			return "Gun"
+		end
+		if name:find("fruit", 1, true) or name:find("kitsune", 1, true) or name:find("dragon", 1, true) or name:find("leopard", 1, true) or name:find("dough", 1, true) or name:find("venom", 1, true) or name:find("mammoth", 1, true) or name:find("t-rex", 1, true) then
+			return "Fruit"
+		end
+		if name:find("sword", 1, true) or name:find("katana", 1, true) or name:find("blade", 1, true) or name:find("saber", 1, true) or name:find("yama", 1, true) or name:find("tushita", 1, true) or name:find("cdk", 1, true) or name:find("ttk", 1, true) then
+			return "Sword"
+		end
+		if name:find("combat", 1, true) or name:find("step", 1, true) or name:find("electric", 1, true) or name:find("water kung fu", 1, true) or name:find("sharkman", 1, true) or name:find("death step", 1, true) or name:find("dragon talon", 1, true) or name:find("godhuman", 1, true) or name:find("superhuman", 1, true) or name:find("sanguine", 1, true) then
+			return "Melee"
+		end
+		return "Other"
 	end
 
 	function AttackEngine.AutoEquip()
@@ -1150,7 +1324,8 @@ do
 		if bp then
 			for _, item in ipairs(bp:GetChildren()) do
 				if item:IsA("Tool") and AttackEngine.ClassifyTool(item) == AttackConfig.WeaponType then
-					pcall(function() hum:EquipTool(item) end); return item
+					pcall(function() hum:EquipTool(item) end)
+					return item
 				end
 			end
 		end
@@ -1256,7 +1431,10 @@ do
 		AttackEngine.ScanRemotes(false)
 		if kind == "Fruit" then
 			if (now - lastFruitAt) < math.max(0.05, AttackConfig.FruitInterval or 0.06) then return end
-			lastFruitAt = now; FireCombatBurst(tool, target, models, parts, dir); return
+			lastFruitAt = now
+			hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(target.Position.X, hrp.Position.Y, target.Position.Z))
+			FireCombatBurst(tool, target, models, parts, dir)
+			return
 		end
 		if kind == "Gun" then
 			if now < gunReloadUntil or (now - lastGunAt) < math.max(0.10, AttackConfig.GunInterval or 0.12) then return end
@@ -2168,9 +2346,16 @@ if Fluent then
 		-- Setting Tab
 		local SecSetting = Tabs.Setting:AddSection("Travel & Combat")
 		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = true, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
-		SecSetting:AddInput("ScriptUrl", { Title = "Script URL", Default = DEFAULT_AUTOLOAD_SCRIPT, Placeholder = DEFAULT_AUTOLOAD_SCRIPT, Finished = true, Callback = function(_) Config.ScriptUrl = DEFAULT_AUTOLOAD_SCRIPT; SaveConfig(); SyncAutoLoadQueue() end })
 		UI_Toggles.UseIslandPortals = SecSetting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end })
 		UI_Toggles.UseBoatForSeaEvent = SecSetting:AddToggle("UseBoatForSeaEvent", { Title = "Use boat when tween to sea event island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); SaveConfig() end })
+		UI_Toggles.WalkOnWater = SecSetting:AddToggle("WalkOnWater", {
+			Title = "Walk on Water", Default = Config.WalkOnWater,
+			Callback = function(v)
+				Config.WalkOnWater = (v == true)
+				SaveConfig()
+				if not Config.WalkOnWater and waterWalkPart then waterWalkPart.Position = Vector3.new(0, -5000, 0) end
+			end,
+		})
 		UI_Toggles.FastAttack = SecSetting:AddToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
 		UI_Toggles.AutoEquipWhenFarming = SecSetting:AddToggle("AutoEquipWhenFarming", { Title = "Auto Equip When Farming", Default = Config.AutoEquipWhenFarming, Callback = function(v) Config.AutoEquipWhenFarming = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
 		UI_Toggles.DoubleDamage = SecSetting:AddToggle("DoubleDamage", { Title = "Double Damage Melee+Fruit", Default = Config.DoubleDamage, Callback = function(v) Config.DoubleDamage = (v == true); SaveConfig() end })
@@ -2231,8 +2416,8 @@ task.spawn(function()
 	end
 end)
 
--- Double Damage làm lại: luân chuyển Melee/Sword -> Fruit theo nhịp có kiểm soát + kích hoạt tool
-local doubleDmgState = { lastSwapAt = 0, phase = "Primary" }
+-- Double Damage: chỉ luân chuyển Melee <-> Fruit
+local doubleDmgState = { lastSwapAt = 0, phase = "Melee" }
 local function StepDoubleDamage()
 	if not Config.DoubleDamage or not Config.FastAttack then return end
 	local now = os.clock()
@@ -2242,25 +2427,25 @@ local function StepDoubleDamage()
 	local bp = GetBackpack()
 	if not char or not hum or hum.Health <= 0 or not bp then return end
 
-	local primary, fruit = nil, nil
+	local melee, fruit = nil, nil
 	for _, place in ipairs({ char, bp }) do
 		for _, t in ipairs(place:GetChildren()) do
 			if t:IsA("Tool") then
 				local k = AttackEngine.ClassifyTool(t)
-				if not primary and (k == "Melee" or k == "Sword") then primary = t
+				if not melee and k == "Melee" then melee = t
 				elseif not fruit and k == "Fruit" then fruit = t end
 			end
 		end
 	end
-	if not primary or not fruit then return end
+	if not melee or not fruit then return end
 
 	doubleDmgState.lastSwapAt = now
-	if doubleDmgState.phase == "Primary" then
+	if doubleDmgState.phase == "Melee" then
 		doubleDmgState.phase = "Fruit"
-		if primary.Parent ~= char then pcall(function() hum:EquipTool(primary) end) end
-		pcall(function() primary:Activate() end)
+		if melee.Parent ~= char then pcall(function() hum:EquipTool(melee) end) end
+		pcall(function() melee:Activate() end)
 	else
-		doubleDmgState.phase = "Primary"
+		doubleDmgState.phase = "Melee"
 		if fruit.Parent ~= char then pcall(function() hum:EquipTool(fruit) end) end
 		pcall(function() fruit:Activate() end)
 	end
@@ -2270,7 +2455,6 @@ RunService.Heartbeat:Connect(function(dt)
 	if envStore.__TAWXM_GEN__ ~= MY_SCRIPT_GEN then return end
 	activeFightLabel, questStatusLabel = nil, nil
 	if Config.AutoYamaHop or Config.AutoTushitaHop then
-		UpdateWaterWalk(Vector3.zero, false)
 		return
 	elseif Config.AutoPullLever then
 		if GetCurrentSea() ~= "Sea 3" and GetCurrentSea() ~= "Unknown Sea" then TravelToSea("Sea 3"); return end
@@ -2281,15 +2465,12 @@ RunService.Heartbeat:Connect(function(dt)
 			if StepExitCursedShipIfNeeded(dt) then return end
 			StepTweenToMirage(dt)
 		elseif Config.AutoPirate then
-			UpdateWaterWalk(Vector3.zero, false)
 			if StepExitCursedShipIfNeeded(dt) then return end
 			StepCastleRaidLogic(dt, true)
 		elseif Config.AutoFarmTarget and Config.HopTarget == "Raid Castle" then
-			UpdateWaterWalk(Vector3.zero, false)
 			if StepExitCursedShipIfNeeded(dt) then return end
 			StepCastleRaidLogic(dt, Config.AutoHop == true)
 		elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
-			UpdateWaterWalk(Vector3.zero, false)
 			local isCursedCaptain = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
 			if not isCursedCaptain and StepExitCursedShipIfNeeded(dt) then return end
 			local bossPart, isBossAlive = FindLiveBoss(Config.HopTarget)
@@ -2297,14 +2478,12 @@ RunService.Heartbeat:Connect(function(dt)
 				lockedBossPart = bossPart
 				StepFollowTarget(lockedBossPart, "Fight Boss " .. tostring(Config.HopTarget), dt)
 			else
-				lockedBossPart = nil; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
+				lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
 			end
 		elseif Config.AutoBuyHakiColor then
-			UpdateWaterWalk(Vector3.zero, false)
 			if StepExitCursedShipIfNeeded(dt) then return end
 			StepAutoBuyHakiColor(dt, false)
 		else
-			UpdateWaterWalk(Vector3.zero, false)
 			lockedBossPart, activeBuyLabel = nil, nil
 		end
 	end
