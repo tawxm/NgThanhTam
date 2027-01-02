@@ -83,9 +83,9 @@ local PORTAL_ROUTES = {
 	["SeaCastle->Hydra"] = { Name = "SeaToHydra", DestIsland = "Hydra", Entrance = CONG.SeaToHydra, Dest = CONG.HydraToSea },
 	["Hydra->SeaCastle"] = { Name = "HydraToSea", DestIsland = "SeaCastle", Entrance = CONG.HydraToSea, Dest = CONG.SeaToHydra },
 	["SeaCastle->Mansion"] = { Name = "SeaToMansion", DestIsland = "Mansion", Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
-	["Mansion->SeaCastle"] = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
+	["Mansion->SeaCastle"] = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.MansionToSea },
 	["SeaCastle->Tiki"] = { Name = "SeaToTiki", DestIsland = "Tiki", Entrance = CONG.SeaToTiki, Dest = CONG.TikiToSea },
-	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.SeaToTiki },
+	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.TikiToSea },
 }
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
@@ -472,10 +472,10 @@ function CharNav.IsAlive(inst) return typeof(inst) == "Instance" and inst.Parent
 
 function CharNav.GetHRP(model)
 	if not CharNav.IsAlive(model) then return nil end
-	return model:FindFirstChild("HumanoidRootPart")
+	return model:FindFirstChild("Head")
+		or model:FindFirstChild("HumanoidRootPart")
 		or model:FindFirstChild("UpperTorso")
 		or model:FindFirstChild("Torso")
-		or model:FindFirstChild("Head")
 		or model.PrimaryPart
 end
 
@@ -484,7 +484,7 @@ function CharNav.GetState()
 	if char ~= cachedChar then
 		cachedChar = char
 		cachedHum = char and char:FindFirstChildOfClass("Humanoid") or nil
-		cachedHrp = char and CharNav.GetHRP(char) or nil
+		cachedHrp = char and (char:FindFirstChild("HumanoidRootPart") or CharNav.GetHRP(char)) or nil
 		lastPartCacheAt = 0
 	end
 	if not CharNav.IsAlive(cachedChar) or not cachedHum or not cachedHrp or cachedHum.Health <= 0 then return nil, nil, nil end
@@ -712,13 +712,13 @@ end
 
 local function PrepareForTeleport()
 	pcall(Core.SaveConfig)
-	envStore.__TAWXM_RUNNING__ = false
 	SyncAutoLoadQueue()
 	DestroyOldUI()
 end
 
 LocalPlayer.OnTeleport:Connect(function(state)
 	if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
+		envStore.__TAWXM_RUNNING__ = false
 		PrepareForTeleport()
 	end
 end)
@@ -823,21 +823,10 @@ local function FindIslandByNames(names)
 	return nil
 end
 
-local function FindMirageIsland()
-	return FindIslandByNames({ "MysticIsland", "Mirage Island" })
-end
-
-local function FindPrehistoricIsland()
-	return FindIslandByNames({ "PrehistoricIsland", "Prehistoric Island" })
-end
-
-local function FindKitsuneIsland()
-	return FindIslandByNames({ "KitsuneIsland", "Kitsune Island" })
-end
-
-local function FindFrozenDimension()
-	return FindIslandByNames({ "FrozenDimension", "Frozen Dimension" })
-end
+local function FindMirageIsland() return FindIslandByNames({ "MysticIsland", "Mirage Island" }) end
+local function FindPrehistoricIsland() return FindIslandByNames({ "PrehistoricIsland", "Prehistoric Island" }) end
+local function FindKitsuneIsland() return FindIslandByNames({ "KitsuneIsland", "Kitsune Island" }) end
+local function FindFrozenDimension() return FindIslandByNames({ "FrozenDimension", "Frozen Dimension" }) end
 
 local function FindBlueGear(island)
 	if not island then return nil end
@@ -1288,7 +1277,7 @@ end
 AttackEngine.Start()
 
 -- =========================================================
--- BOAT NAV (Ưu tiên cổng, Buy boat, nhảy Space ra khỏi thuyền rồi tween)
+-- BOAT NAV
 -- =========================================================
 local BoatNav = { lastAngle = 0, dropped = {}, running = false, throttle = 0, steer = 0, override = false, activeLabel = "Mirage Island" }
 
@@ -1585,18 +1574,29 @@ end
 local function FindLiveBoss(bossName)
 	if not bossName or bossName == "" then return nil, false, nil end
 	local enemies = workspace:FindFirstChild("Enemies")
-	for _, candidate in ipairs(ApiTargetAliases[bossName] or { bossName }) do
-		local boss = (enemies and enemies:FindFirstChild(candidate)) or ReplicatedStorage:FindFirstChild(candidate)
-		if not boss and enemies then
+	local candidates = ApiTargetAliases[bossName] or { bossName }
+	for _, candidate in ipairs(candidates) do
+		local boss = (enemies and enemies:FindFirstChild(candidate)) or ReplicatedStorage:FindFirstChild(candidate) or workspace:FindFirstChild(candidate)
+		if not boss then
 			local needle = string.lower(candidate)
-			for _, obj in ipairs(enemies:GetChildren()) do
-				if obj:IsA("Model") and string.lower(obj.Name):find(needle, 1, true) then boss = obj; break end
+			for _, folder in ipairs({ enemies, workspace }) do
+				if folder then
+					for _, obj in ipairs(folder:GetChildren()) do
+						if obj:IsA("Model") and string.lower(obj.Name):find(needle, 1, true) then
+							local h = obj:FindFirstChildOfClass("Humanoid")
+							if h and h.Health > 0 then boss = obj; break end
+						end
+					end
+				end
+				if boss then break end
 			end
 		end
-		local hum = boss and boss:FindFirstChildOfClass("Humanoid")
-		if hum and hum.Health > 0 then
-			local hrp = CharNav.GetHRP(boss)
-			if hrp then return hrp, true, boss end
+		if boss and boss:IsA("Model") then
+			local hum = boss:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				local headOrRoot = boss:FindFirstChild("Head") or boss:FindFirstChild("HumanoidRootPart") or CharNav.GetHRP(boss)
+				if headOrRoot then return headOrRoot, true, boss end
+			end
 		end
 	end
 	return nil, false, nil
@@ -1655,7 +1655,8 @@ local function StepFollowTarget(targetModel, targetPart, label, dt)
 	if CharNav.TryPortal(targetPart.Position, dt, function(dest) SetActionBar("tween", dest) end) then return end
 
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-	local targetPos = targetPart.Position + Vector3.new(0, Config.HoverHeight, 0)
+	local anchorPart = (model and model:FindFirstChild("Head")) or targetPart
+	local targetPos = anchorPart.Position + Vector3.new(0, Config.HoverHeight, 0)
 	local delta = targetPos - hrp.Position
 	local dist = delta.Magnitude
 	CharNav.NoClip(); hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
@@ -1664,15 +1665,15 @@ local function StepFollowTarget(targetModel, targetPart, label, dt)
 		SetActionBar("tween", clean)
 		local maxStep = Config.GlideSpeed * realDt
 		local nextPos = dist > maxStep and (hrp.Position + delta.Unit * maxStep) or targetPos
-		hrp.CFrame = CFrame.lookAt(nextPos, targetPart.Position)
+		hrp.CFrame = CFrame.lookAt(nextPos, anchorPart.Position)
 	else
 		SetActionBar("fight", clean)
-		hrp.CFrame = CFrame.lookAt(targetPos, targetPart.Position)
+		hrp.CFrame = CFrame.lookAt(targetPos, anchorPart.Position)
 	end
 
 	EnableArmamentHaki()
-	if (targetPart.Position - hrp.Position).Magnitude <= (Config.Range or 185) then
-		AttackEngine.AttackModel(model, targetPart, Config.Range)
+	if (anchorPart.Position - hrp.Position).Magnitude <= (Config.Range or 185) then
+		AttackEngine.AttackModel(model, anchorPart, Config.Range)
 	end
 end
 
@@ -1782,7 +1783,7 @@ local function HopEliteBrowser()
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
 	if not browser then return end
 	for page = math.random(1, 10), 40 do
-		if not Config.AutoYamaHop then return end
+		if not Config.AutoYamaHop or not Core.Alive() then return end
 		local ok, list = pcall(function() return browser:InvokeServer(page) end)
 		if ok and type(list) == "table" then
 			for id, info in pairs(list) do
@@ -1791,7 +1792,7 @@ local function HopEliteBrowser()
 					PrepareForTeleport()
 					pcall(function() browser:InvokeServer("teleport", id) end); task.wait(7)
 				end
-				if not Config.AutoYamaHop then return end
+				if not Config.AutoYamaHop or not Core.Alive() then return end
 			end
 		end
 	end
@@ -1799,14 +1800,14 @@ end
 
 local function RunAutoYamaLoop()
 	if yamaRunning then return end; yamaRunning = true
-	while Config.AutoYamaHop do
+	while Config.AutoYamaHop and Core.Alive() do
 		if HasItemFromRemote("Yama", false) then
 			PushNotice("Already have Yama", 4)
 			SetToggleValue("AutoYamaHop", false); break
 		end
 		local progress = tonumber(Core.InvokeCommF("EliteHunter", "Progress")) or 0
 		if progress >= 30 then
-			while Config.AutoYamaHop and not HasItemFromRemote("Yama", false) do
+			while Config.AutoYamaHop and Core.Alive() and not HasItemFromRemote("Yama", false) do
 				local dt = RunService.Heartbeat:Wait()
 				if CharNav.GlideTo(YAMA_KATANA_POS, "Yama", dt, false, function(dest) SetActionBar("tween", dest) end) then
 					PushNotice("Pulling Yama sword out", 3)
@@ -1836,13 +1837,13 @@ local function RunAutoYamaLoop()
 			end
 			if foundModel then
 				Core.InvokeCommF("EliteHunter")
-				while Config.AutoYamaHop and foundModel.Parent and foundHum.Health > 0 and foundRoot.Parent do
+				while Config.AutoYamaHop and Core.Alive() and foundModel.Parent and foundHum.Health > 0 and foundRoot.Parent do
 					local dt = RunService.Heartbeat:Wait()
 					StepFollowTarget(foundModel, foundRoot, foundModel.Name, dt)
 				end
 			else
 				PushNotice("Elite quests done: " .. progress .. "/30", 3); task.wait(6)
-				if Config.AutoYamaHop then HopEliteBrowser() end
+				if Config.AutoYamaHop and Core.Alive() then HopEliteBrowser() end
 			end
 		end
 		task.wait(1)
@@ -1858,7 +1859,7 @@ local function HopToIndraTushita()
 	if browser and ok and type(result) == "table" and type(result.data) == "table" then
 		local cnt = #result.data
 		for _, s in ipairs(result.data) do
-			if not Config.AutoTushitaHop then return end
+			if not Config.AutoTushitaHop or not Core.Alive() then return end
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
 				SetHopNotice("Joining server " .. tostring(s.jobid) .. " (" .. tostring(cnt) .. " found)", NOTICE_TTL)
@@ -1880,20 +1881,20 @@ end
 
 local function RunAutoTushitaLoop()
 	if tushitaRunning then return end; tushitaRunning = true
-	while Config.AutoTushitaHop do
+	while Config.AutoTushitaHop and Core.Alive() do
 		if HasItemFromRemote("Tushita", false) then
 			PushNotice("Already have Tushita", 4)
 			SetToggleValue("AutoTushitaHop", false); break
 		end
 		local progress = Core.InvokeCommF("TushitaProgress")
-		if type(progress) ~= "table" then break end
+		if type(progress) ~= "table" then task.wait(3); continue end
 		local done = 0
 		for i = 1, 5 do if progress.Torches and progress.Torches[i] then done += 1 end end
 		if done == 5 and not progress.KilledLongma then
 			local hrpBoss, alive, model = FindLiveBoss("Longma")
 			if alive and model and hrpBoss then
 				local hum = model:FindFirstChildOfClass("Humanoid")
-				while Config.AutoTushitaHop and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
+				while Config.AutoTushitaHop and Core.Alive() and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
 					local dt = RunService.Heartbeat:Wait()
 					StepFollowTarget(model, hrpBoss, "Longma", dt)
 				end
@@ -1902,19 +1903,19 @@ local function RunAutoTushitaLoop()
 			end
 		elseif progress.OpenedDoor or (GetBackpack() and GetBackpack():FindFirstChild("Holy Torch")) then
 			for i = 1, 5 do
-				if not Config.AutoTushitaHop then break end
+				if not Config.AutoTushitaHop or not Core.Alive() then break end
 				local p2 = Core.InvokeCommF("TushitaProgress")
 				if type(p2) ~= "table" then break end
 				if not (p2.Torches and p2.Torches[i]) then
 					local _, hum = CharNav.GetState()
 					local torch = GetBackpack() and GetBackpack():FindFirstChild("Holy Torch")
 					if hum and torch then pcall(function() hum:EquipTool(torch) end) end
-					while Config.AutoTushitaHop and not CharNav.GlideTo(TUSHITA_TORCHES[i], "Torch", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
+					while Config.AutoTushitaHop and Core.Alive() and not CharNav.GlideTo(TUSHITA_TORCHES[i], "Torch", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
 					Core.InvokeCommF("TushitaProgress", "Torch", i); task.wait(0.5)
 				end
 			end
 		elseif select(2, FindLiveBoss("rip_indra True Form")) then
-			while Config.AutoTushitaHop and not CharNav.GlideTo(TUSHITA_DOOR_POS, "Tushita Door", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
+			while Config.AutoTushitaHop and Core.Alive() and not CharNav.GlideTo(TUSHITA_DOOR_POS, "Tushita Door", RunService.Heartbeat:Wait(), false, function(dest) SetActionBar("tween", dest) end) do end
 			task.wait(3)
 		else HopToIndraTushita() end
 		task.wait(1)
@@ -2166,6 +2167,15 @@ local serverAlive = true
 local Window, fallbackFrame = nil, nil
 local statusLabels = {}
 
+local function SafeSetLabel(lbl, text, color)
+	if not lbl then return end
+	pcall(function()
+		if type(lbl.SetText) == "function" then lbl:SetText(text, color)
+		elseif type(lbl.Set) == "function" then lbl:Set(text)
+		elseif lbl.Text ~= nil then lbl.Text = text end
+	end)
+end
+
 if SN and type(SN.CreateWindow) == "function" then
 	local okWin, win = pcall(function()
 		return SN:CreateWindow({
@@ -2392,6 +2402,103 @@ if Window then
 	UI_Controls.WeaponType = secSet:CreateDropdown({ Name = "Weapon", Options = { "Melee", "Sword", "Gun", "Fruit" }, Default = Config.WeaponType, Flag = "WeaponType", Callback = function(v) Config.WeaponType = tostring(v or Config.WeaponType); Core.MarkConfigDirty(false) end })
 	secSet:CreateSlider({ Name = "Attack Range", Min = 50, Max = 260, Default = Config.Range, Step = 5, Suffix = " studs", Flag = "Range", Callback = function(n) Config.Range = tonumber(n) or Config.Range; Core.MarkConfigDirty(false) end })
 
+	task.spawn(function()
+		local green, grey = Color3.fromRGB(80, 220, 120), Color3.fromRGB(160, 160, 160)
+		local function fmt(t) t = math.max(0, math.floor(t)); return string.format("%02d:%02d:%02d", t // 3600, t % 3600 // 60, t % 60) end
+		local wo = workspace:FindFirstChild("_WorldOrigin")
+		local locations = wo and wo:FindFirstChild("Locations")
+		local base = {}
+		if locations then for _, c in ipairs(locations:GetChildren()) do base[c.Name] = true end end
+		local function serverStart()
+			if not locations then return nil end
+			local best
+			for _, c in ipairs(locations:GetChildren()) do
+				local t = c:GetAttribute("TimeIn")
+				if type(t) == "number" and (not best or t < best) then best = t end
+			end
+			return best
+		end
+		local raidMsg, raidAt = nil, 0
+		local notif = LocalPlayer.PlayerGui:FindFirstChild("Notifications")
+		local conn
+		if notif then
+			conn = notif.DescendantAdded:Connect(function(d)
+				if not d:IsA("TextLabel") then return end
+				task.wait(0.2)
+				local t = d.Text:gsub("<[^>]->", ""):lower()
+				if t:find("pirate") and (t:find("castle") or t:find("raid")) then raidMsg, raidAt = d.Text:gsub("<[^>]->", ""), os.clock() end
+			end)
+		end
+		local function holders()
+			local list = {}
+			local wanted = { ["God's Chalice"] = true, ["Fist of Darkness"] = true, ["Sweet Chalice"] = true }
+			for _, p in ipairs(Players:GetPlayers()) do
+				local boxes = {}; local bp = p:FindFirstChildOfClass("Backpack")
+				if bp then table.insert(boxes, bp) end; if p.Character then table.insert(boxes, p.Character) end
+				for _, box in ipairs(boxes) do for _, t in ipairs(box:GetChildren()) do if wanted[t.Name] then list[#list + 1] = t.Name .. " (" .. p.Name .. ")" end end end
+			end
+			for _, t in ipairs(workspace:GetChildren()) do if wanted[t.Name] then list[#list + 1] = t.Name .. " (dropped)" end end
+			return list
+		end
+		local cakeText, cakeAt = "...", -100
+		while serverAlive and Core.Alive() do
+			pcall(function()
+				local start = serverStart()
+				SafeSetLabel(statusLabels.plr, "Players: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers)
+				if start and type(workspace.GetServerTimeNow) == "function" then
+					local up = workspace:GetServerTimeNow() - start
+					SafeSetLabel(statusLabels.up, "Server Age: " .. fmt(up))
+					SafeSetLabel(statusLabels.spawn, "Next Spawn: " .. fmt(FOUR_HOURS - up % FOUR_HOURS))
+				else
+					SafeSetLabel(statusLabels.up, "Server Age: " .. fmt(GetServerUptimeSec()))
+					SafeSetLabel(statusLabels.spawn, "Next Spawn: " .. fmt(FOUR_HOURS - (GetServerUptimeSec() % FOUR_HOURS)))
+				end
+				local h = holders()
+				SafeSetLabel(statusLabels.hold, #h > 0 and ("Holder: " .. table.concat(h, ", ")) or "Holder: None", #h > 0 and green or grey)
+				if os.clock() - cakeAt > 10 then
+					cakeAt = os.clock()
+					local r = tostring(Core.InvokeCommF("CakePrinceSpawner") or "Checking..."):gsub("<[^>]->", "")
+					local n = r:match("defeat%s+(%d+)")
+					cakeText = n and (n .. " enemies left") or r
+				end
+				local boss = select(3, FindLiveBoss("Cake Prince")) or select(3, FindLiveBoss("Dough King"))
+				SafeSetLabel(statusLabels.cake, boss and (boss.Name .. ": Active") or ("Cake Prince: " .. cakeText), boss and green or nil)
+				local nRaid = 0
+				local enemies = workspace:FindFirstChild("Enemies")
+				if enemies then
+					for _, m in ipairs(enemies:GetChildren()) do
+						if m:IsA("Model") then
+							local hMob, root = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
+							if hMob and root and hMob.Health > 0 and (root.Position - CASTLE_CHECK_POS).Magnitude < 900 then nRaid += 1 end
+						end
+					end
+				end
+				if nRaid > 0 then SafeSetLabel(statusLabels.raid, "Castle Raid: Active (" .. nRaid .. ")", green)
+				elseif raidMsg and os.clock() - raidAt < 120 then SafeSetLabel(statusLabels.raid, "Castle Raid: " .. raidMsg, green)
+				else SafeSetLabel(statusLabels.raid, "Castle Raid: None", grey) end
+				local map = workspace:FindFirstChild("Map")
+				local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+				for _, item in ipairs(statusIslands) do
+					local mObj = map and map:FindFirstChild(item[3]); local loc = locations and locations:FindFirstChild(item[2])
+					local on = mObj or loc; local text = item[1] .. (on and ": Active" or ": None")
+					if loc and root then text ..= " - " .. math.floor((loc.Position - root.Position).Magnitude) .. " studs" end
+					SafeSetLabel(item.label, text, on and green or grey)
+				end
+				if locations then
+					local extra, seen = {}, {}
+					for _, c in ipairs(locations:GetChildren()) do
+						local known = base[c.Name] or c.Name:find("Festive")
+						for _, item in ipairs(statusIslands) do if c.Name == item[2] then known = true end end
+						if not known and not seen[c.Name] then seen[c.Name] = true; extra[#extra + 1] = c.Name end
+					end
+					SafeSetLabel(statusLabels.other, "New Areas: " .. (#extra > 0 and table.concat(extra, ", ") or "None"))
+				end
+			end)
+			task.wait(1)
+		end
+		if conn then conn:Disconnect() end
+	end)
+
 	if type(Window.LoadConfig) == "function" then
 		pcall(function() Window:LoadConfig() end)
 		task.delay(0.2, HideBuiltinScriptNowToggle)
@@ -2488,13 +2595,14 @@ RunService.Heartbeat:Connect(function(dt)
 	elseif Config.AutoFarmTarget and Config.HopTarget == "Raid Castle" then
 		if CharNav.ExitCursedShipIfNeeded(dt, function(s) SetTopBarStatus(s, 3) end) then return end
 		StepCastleRaid(dt, Config.AutoHop == true)
-	elseif Config.AutoFarmTarget and IsBossTarget(Config.HopTarget) then
-		local isCursed = string.lower(tostring(Config.HopTarget)):find("cursed captain", 1, true) ~= nil
+	elseif Config.AutoFarmTarget then
+		local bossKey = IsBossTarget(Config.HopTarget) and Config.HopTarget or (IsBossTarget(Config.ManualTarget) and Config.ManualTarget or "Dough King")
+		local isCursed = string.lower(tostring(bossKey)):find("cursed captain", 1, true) ~= nil
 		if not isCursed and CharNav.ExitCursedShipIfNeeded(dt, function(s) SetTopBarStatus(s, 3) end) then return end
-		local bossPart, alive, model = FindLiveBoss(Config.HopTarget)
+		local bossPart, alive, model = FindLiveBoss(bossKey)
 		if alive and bossPart and model then
-			HookBossDeath(model, Config.HopTarget)
-			StepFollowTarget(model, bossPart, Config.HopTarget, dt)
+			HookBossDeath(model, bossKey)
+			StepFollowTarget(model, bossPart, bossKey, dt)
 		else
 			CharNav.ResetDomainState()
 		end
