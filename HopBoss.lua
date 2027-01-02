@@ -41,7 +41,7 @@ local BOAT_FAR = 1500
 local BOAT_MAX_FLY = 12
 local WATER_SURFACE_Y = 0.0
 local HOP_CHECK_SECONDS = 5
-local NOTICE_TTL = 3.0
+local NOTICE_TTL = 4.0
 local STUDS_PER_METER = 3.5714
 
 local CONG = {
@@ -267,7 +267,10 @@ function Core.CommE()
 end
 
 local function GetCurrentSea()
-	local SeaByPlaceId = { [2753915549] = "Sea 1", [4442272183] = "Sea 2", [7449423635] = "Sea 3" }
+	local SeaByPlaceId = {
+		[2753915549] = "Sea 1", [4442272183] = "Sea 2", [7449423635] = "Sea 3",
+		[79091703265657] = "Sea 2", [100117331123089] = "Sea 3",
+	}
 	if SeaByPlaceId[game.PlaceId] then return SeaByPlaceId[game.PlaceId] end
 	local map = workspace:FindFirstChild("Map")
 	if map then
@@ -383,7 +386,7 @@ BossSeaMap["rip_indra"] = "Sea 3"
 local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelDressrosa" }, ["Sea 3"] = { "TravelZou" } }
 
 -- =========================================================
--- NOTICE ENGINE (FIFO Queue + Minimum 3s Hold)
+-- NOTICE ENGINE (In-place numeric updates + 4s hold)
 -- =========================================================
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
@@ -395,96 +398,48 @@ local NoticeEngine = {
 	queue = {},
 	current = nil,
 	currentUntil = 0,
-	currentPrio = 0,
-	lastKey = "",
-	lastAt = 0,
-	lockedText = nil,
-	lockedUntil = 0,
 }
 
-function NoticeEngine.Push(text, priority, holdSec)
+local function noticeKey(s) return (s:gsub("%d+", "#")) end
+
+function NoticeEngine.Push(text, priority)
 	local s = tostring(text or "")
 	if s == "" then return end
-	local now = os.clock()
-	local prio = tonumber(priority) or 10
-	local ttl = math.max(NOTICE_TTL, tonumber(holdSec) or NOTICE_TTL)
-
-	if s == NoticeEngine.lastKey and (now - NoticeEngine.lastAt) < 1.0 then
-		return
-	end
-	NoticeEngine.lastKey = s
-	NoticeEngine.lastAt = now
-
-	if prio >= 40 then
-		NoticeEngine.lockedText = s
-		NoticeEngine.lockedUntil = math.max(NoticeEngine.lockedUntil, now + ttl)
-	end
-
-	if not NoticeEngine.current or now >= NoticeEngine.currentUntil then
+	local key = noticeKey(s)
+	if NoticeEngine.current and noticeKey(NoticeEngine.current) == key then
 		NoticeEngine.current = s
-		NoticeEngine.currentUntil = now + ttl
-		NoticeEngine.currentPrio = prio
-		SetTopBarText(s)
 		return
 	end
-
-	if prio > NoticeEngine.currentPrio then
-		table.insert(NoticeEngine.queue, 1, {
-			text = NoticeEngine.current,
-			ttl = math.max(NOTICE_TTL, NoticeEngine.currentUntil - now),
-			prio = NoticeEngine.currentPrio,
-		})
-		NoticeEngine.current = s
-		NoticeEngine.currentUntil = now + ttl
-		NoticeEngine.currentPrio = prio
-		SetTopBarText(s)
-		return
+	for _, item in ipairs(NoticeEngine.queue) do
+		if noticeKey(item.text) == key then item.text = s return end
 	end
-
-	if #NoticeEngine.queue >= 12 then
-		table.remove(NoticeEngine.queue, 1)
-	end
-	table.insert(NoticeEngine.queue, { text = s, ttl = ttl, prio = prio })
+	local item = { text = s, prio = priority or 10 }
+	if item.prio >= 40 then table.insert(NoticeEngine.queue, 1, item)
+	else table.insert(NoticeEngine.queue, item) end
+	while #NoticeEngine.queue > 4 do table.remove(NoticeEngine.queue) end
 end
 
 function NoticeEngine.Tick()
 	local now = os.clock()
-	if NoticeEngine.current and now >= NoticeEngine.currentUntil then
+	if not NoticeEngine.current or now >= NoticeEngine.currentUntil then
 		local nxt = table.remove(NoticeEngine.queue, 1)
-		if nxt then
-			NoticeEngine.current = nxt.text
-			NoticeEngine.currentUntil = now + math.max(NOTICE_TTL, nxt.ttl)
-			NoticeEngine.currentPrio = nxt.prio
-		else
-			NoticeEngine.current = nil
-			NoticeEngine.currentPrio = 0
-		end
+		NoticeEngine.current = nxt and nxt.text or nil
+		NoticeEngine.currentUntil = now + NOTICE_TTL
 	end
-
-	if NoticeEngine.lockedText and now < NoticeEngine.lockedUntil then
-		SetTopBarText(NoticeEngine.lockedText)
-		return NoticeEngine.lockedText
-	else
-		NoticeEngine.lockedText = nil
-	end
-
-	if NoticeEngine.current and now < NoticeEngine.currentUntil then
-		SetTopBarText(NoticeEngine.current)
-		return NoticeEngine.current
-	end
-	return nil
+	if NoticeEngine.current then SetTopBarText(NoticeEngine.current) end
+	return NoticeEngine.current
 end
 
-local function PushNotice(txt, dur, priority)
-	NoticeEngine.Push(txt, priority or 10, dur or NOTICE_TTL)
+local function PushNotice(txt, _, priority)
+	NoticeEngine.Push(txt, priority or 10)
 end
 
-local function SetHopNotice(txt, dur, priority)
-	NoticeEngine.Push(txt, priority or 25, dur or NOTICE_TTL)
+local function SetHopNotice(txt, _, priority)
+	NoticeEngine.Push(txt, priority or 25)
 end
 
 local function SetTopBarStatus(txt, _)
-	NoticeEngine.Push(txt, 12, NOTICE_TTL)
+	NoticeEngine.Push(txt, 12)
 end
 
 local function SetToggleValue(key, val)
@@ -973,6 +928,7 @@ local function NormalizeServerEntry(s)
 		jobId = jobId, placeId = tonumber(s.placeid or s.placeId or s.rootPlaceId),
 		players = tonumber(s.Players or s.players or s.playing), maxPlayers = tonumber(s.maxPlayers or s.maxplayer) or 12,
 		name = tostring(s.name or s.boss or s.target or s.event or ""),
+		created = tostring(s.createdAt or ""),
 	}
 end
 
@@ -1012,11 +968,13 @@ local function FetchServersForTarget(targetName, forceFresh)
 			end
 		end
 	end
-	table.sort(entries, function(a, b)
-		local pa, pb = tonumber(a.players) or 12, tonumber(b.players) or 12
-		if pa ~= pb then return pa < pb end
-		return tostring(a.jobId) < tostring(b.jobId)
-	end)
+	for i = #entries, 1, -1 do
+		local ok, t = pcall(DateTime.fromIsoDate, entries[i].created)
+		if ok and t and DateTime.now().UnixTimestamp - t.UnixTimestamp > 300 then
+			table.remove(entries, i)
+		end
+	end
+	table.sort(entries, function(a, b) return a.created > b.created end)
 	lastServerCountCache = #entries
 	return entries
 end
@@ -1081,6 +1039,7 @@ local function CheckBossSeaMismatch(targetName, immediate)
 end
 
 local function SkipFailedJobAndHop(reason)
+	pcall(function() GuiService:ClearError() end)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer, queuedForCurrentTeleport = false, false, false, false
 	noServerRetryAt = os.clock() + HOP_CHECK_SECONDS
@@ -2064,36 +2023,27 @@ do
 		activeLabelTween:Play(); activeFrameTween:Play()
 	end
 
-	local activeInput, dragStart, btnStart, isDragging = nil, Vector2.zero, UDim2.new(), false
+	local dragInput, dragStart, btnStart, moved = nil, nil, nil, false
 	toggleBtn.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch then
-			activeInput = input; dragStart = input.Position; btnStart = toggleBtn.Position; isDragging = false
-		end
-	end)
-	toggleBtn.InputChanged:Connect(function(input)
-		if activeInput and input == activeInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
-			local delta = input.Position - dragStart
-			if not isDragging and delta.Magnitude >= 6 then isDragging = true end
-			if isDragging then toggleBtn.Position = UDim2.new(btnStart.X.Scale, btnStart.X.Offset + delta.X, btnStart.Y.Scale, btnStart.Y.Offset + delta.Y) end
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+			dragInput, dragStart, btnStart, moved = input, input.Position, toggleBtn.Position, false
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input)
-		if activeInput and input == activeInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
-			local delta = input.Position - dragStart
-			if not isDragging and delta.Magnitude >= 6 then isDragging = true end
-			if isDragging then toggleBtn.Position = UDim2.new(btnStart.X.Scale, btnStart.X.Offset + delta.X, btnStart.Y.Scale, btnStart.Y.Offset + delta.Y) end
-		end
-	end)
-	toggleBtn.InputEnded:Connect(function(input)
-		if activeInput and input == activeInput then
-			local wasDragging = isDragging; activeInput = nil; isDragging = false
-			if not wasDragging then pcall(ToggleWindowUI) end
+		if not dragInput then return end
+		if input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement then
+			local d = input.Position - dragStart
+			if d.Magnitude >= 10 then moved = true end
+			if moved then
+				toggleBtn.Position = UDim2.new(btnStart.X.Scale, btnStart.X.Offset + d.X, btnStart.Y.Scale, btnStart.Y.Offset + d.Y)
+			end
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
-		if activeInput and input == activeInput then
-			local wasDragging = isDragging; activeInput = nil; isDragging = false
-			if not wasDragging then pcall(ToggleWindowUI) end
+		if input == dragInput then
+			dragInput = nil
+			if not moved then ToggleWindowUI() end
 		end
 	end)
 
@@ -2126,7 +2076,10 @@ local function LoadRemoteLua(url)
 end
 
 local Fluent = LoadRemoteLua("https://cdn.rblxscripts.net/ui-libraries/fluent/5a7c879f7d0e7454.lua")
-local statusParagraphs, Window, fallbackFrame, uiVisible, fluentGuis = {}, nil, nil, true, {}
+if envStore.__TAWXM_FLUENT__ then pcall(function() envStore.__TAWXM_FLUENT__:Destroy() end) end
+envStore.__TAWXM_FLUENT__ = Fluent
+
+local statusParagraphs, Window, fallbackFrame = {}, nil, nil
 if Fluent and type(Fluent.CreateWindow) == "function" then
 	local okWin, win = pcall(function()
 		return Fluent:CreateWindow({ Title = "tawxm", SubTitle = "NgThanhTam", TabWidth = 108, Size = UDim2.fromOffset(405, 300), Acrylic = false, Theme = "Dark", MinimizeKey = Enum.KeyCode.LeftControl })
@@ -2134,24 +2087,7 @@ if Fluent and type(Fluent.CreateWindow) == "function" then
 	if okWin and win then Window = win end
 end
 
-local function TagFluentScreenGui()
-	table.clear(fluentGuis)
-	pcall(function()
-		for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
-			if typeof(root) == "Instance" then
-				for _, obj in ipairs(root:GetDescendants()) do
-					if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and obj.Name ~= "TawxmFallbackUI" then
-						if obj.Name == "Fluent" or obj:FindFirstChild("Main", true) or obj:FindFirstChild("Window", true) then
-							obj:SetAttribute("TawxmUI", "1")
-							table.insert(fluentGuis, obj)
-						end
-					end
-				end
-			end
-		end
-	end)
-end
-TagFluentScreenGui()
+local function TagFluentScreenGui() end
 
 if Window then
 	local Options = Fluent.Options or {}
@@ -2289,29 +2225,11 @@ else
 end
 
 ToggleWindowUI = function()
-	uiVisible = not uiVisible
 	if fallbackFrame then
-		fallbackFrame.Visible = uiVisible
-		SetTopBarStatus(uiVisible and "Menu is open now" or "Menu is hidden now", 3)
-		return
+		fallbackFrame.Visible = not fallbackFrame.Visible
+	elseif Window then
+		Window:Minimize()
 	end
-	TagFluentScreenGui()
-	local toggledAny = false
-	for _, gui in ipairs(fluentGuis) do
-		if typeof(gui) == "Instance" and gui.Parent then
-			local ok = pcall(function()
-				gui.Enabled = uiVisible
-				for _, child in ipairs(gui:GetChildren()) do
-					if child:IsA("GuiObject") then child.Visible = uiVisible end
-				end
-			end)
-			if ok then toggledAny = true end
-		end
-	end
-	if not toggledAny and Window and Window.Minimize then
-		pcall(function() Window:Minimize() end)
-	end
-	SetTopBarStatus(uiVisible and "Menu is open now" or "Menu is hidden now", 3)
 end
 
 local function FormatHMS(sec)
@@ -2339,12 +2257,15 @@ if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end
 if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end
 
 task.spawn(function() while Core.Alive() do task.wait(10); pcall(Core.SaveConfig) end end)
-UserInputService.InputBegan:Connect(function(input, gp) if not gp and input.KeyCode == Enum.KeyCode.LeftControl then pcall(ToggleWindowUI) end end)
 
 task.spawn(function()
 	while Core.Alive() do
 		task.wait(0.25)
-		pcall(UpdateServerStatusTab); pcall(JoinTeam, Config.JoinTeam); pcall(EnableArmamentHaki)
+		if os.clock() - (envStore.__TAWXM_STATUS_AT__ or 0) > 5 then
+			envStore.__TAWXM_STATUS_AT__ = os.clock()
+			task.spawn(pcall, UpdateServerStatusTab)
+		end
+		pcall(JoinTeam, Config.JoinTeam); pcall(EnableArmamentHaki)
 		local now = os.clock()
 
 		local targetName = Config.HopTarget
@@ -2354,6 +2275,9 @@ task.spawn(function()
 		if not seaMismatch and isBoss then _, isBossAlive = FindLiveBoss(targetName) end
 		local eventOk = false
 		if isEvent or isIsland then eventOk = CheckEventOrNpcPresent(targetName) end
+		if IsHakiColorTarget(targetName) and Config.AutoHop then
+			eventOk, isEvent = DealerMatchesTarget(targetName), true
+		end
 		local hasTargetHere = (isBoss and isBossAlive) or ((isEvent or isIsland) and eventOk)
 		SetTopBarWorking((Config.AutoHop and not hasTargetHere) or hopInFlight or Config.AutoPirate or BoatNav.running)
 		if hasTargetHere or not Config.AutoHop or seaMismatch then
@@ -2365,7 +2289,7 @@ task.spawn(function()
 		if Config.AutoHop and not seaMismatch and checkMissingSince and not hasTargetHere then
 			local remain = math.max(0, math.ceil(HOP_CHECK_SECONDS - (now - checkMissingSince)))
 			if remain > 0 then
-				NoticeEngine.Push("Checking this server for " .. targetName .. " in " .. tostring(remain) .. "s", 14, NOTICE_TTL)
+				NoticeEngine.Push("Checking this server for " .. targetName .. " in " .. tostring(remain) .. "s", 14)
 			elseif not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= 1 then
 				lastHopTry = now
 				checkMissingSince = now
