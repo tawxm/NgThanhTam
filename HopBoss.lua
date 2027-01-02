@@ -1,4 +1,3 @@
--- tawxm HopBoss (Reworked & Rewritten)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
@@ -26,7 +25,6 @@ envStore.__TAWXM_RUNNING__ = true
 envStore.__TAWXM_GEN__ = (tonumber(envStore.__TAWXM_GEN__) or 0) + 1
 local MY_SCRIPT_GEN = envStore.__TAWXM_GEN__
 
--- Cleanup UI cu
 do
 	local pg = LocalPlayer:FindFirstChild("PlayerGui")
 	if pg then
@@ -50,7 +48,6 @@ do
 	end
 end
 
--- Hang so & toa do
 local DEFAULT_AUTOLOAD_SCRIPT = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/tawxm/NgThanhTam/refs/heads/main/HopBoss.lua"))()'
 local FLUENT_URL = "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"
 local TOGGLE_BUTTON_TEXTURE = "rbxassetid://121360214592634"
@@ -69,6 +66,7 @@ local TIKI_BOAT_DEALER_POS = Vector3.new(-16192.6, 11.1, 1741.5)
 local TIKI_BOAT_DEALER_FALLBACK = Vector3.new(-16220.0, 12.0, 1720.0)
 local WATER_SURFACE_Y = 0.0
 local NOTICE_TTL = 3.0
+local HOP_CHECK_SECONDS = 5
 
 local CONG = {
 	SeaToHydra   = Vector3.new(-5027.0, 317.0, -3206.7),
@@ -109,7 +107,7 @@ local PORTAL_ROUTES = {
 	["SeaCastle->Mansion"] = { Name = "SeaToMansion", DestIsland = "Mansion", Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
 	["Mansion->SeaCastle"] = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
 	["SeaCastle->Tiki"] = { Name = "SeaToTiki", DestIsland = "Tiki", Entrance = CONG.SeaToTiki, Dest = CONG.TikiToSea },
-	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.TikiToSea },
+	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.SeaToTiki },
 }
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
@@ -1052,7 +1050,6 @@ local function TryHideRightEyeButton()
 end
 pcall(TryHideRightEyeButton)
 
--- TopBar & Toggle Button
 local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
 do
@@ -1065,7 +1062,7 @@ do
 	toggleBtn.Name = "TawxmToggleBtn"
 	toggleBtn.AnchorPoint = Vector2.new(0, 0.5)
 	toggleBtn.Position = UDim2.new(0, 8, 0.5, 0)
-	toggleBtn.Size = UDim2.fromOffset(40, 40)
+	toggleBtn.Size = UDim2.fromOffset(44, 44)
 	toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36)
 	toggleBtn.AutoButtonColor = false
 	toggleBtn.ScaleType = Enum.ScaleType.Crop
@@ -1089,7 +1086,7 @@ do
 	})
 
 	local btnStroke = Instance.new("UIStroke")
-	btnStroke.Thickness = 1.8
+	btnStroke.Thickness = 2.0
 	btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	btnStroke.Color = Color3.fromRGB(255, 255, 255)
 	btnStroke.Parent = toggleBtn
@@ -1101,7 +1098,7 @@ do
 	fallbackLbl.Size = UDim2.fromScale(1, 1)
 	fallbackLbl.BackgroundTransparency = 1
 	fallbackLbl.Font = Enum.Font.GothamBold
-	fallbackLbl.TextSize = 12
+	fallbackLbl.TextSize = 13
 	fallbackLbl.TextColor3 = Color3.fromRGB(186, 230, 253)
 	fallbackLbl.Text = "UI"
 	fallbackLbl.ZIndex = 4
@@ -1125,27 +1122,27 @@ do
 	local frame = Instance.new("Frame")
 	frame.Name = "Pill"
 	frame.AnchorPoint = Vector2.new(0.5, 0)
-	frame.Position = UDim2.new(0.5, 0, 0, 5)
-	frame.Size = UDim2.fromOffset(105, 28)
+	frame.Position = UDim2.new(0.5, 0, 0, 6)
+	frame.Size = UDim2.fromOffset(170, 36)
 	frame.ClipsDescendants = true
 	frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30)
-	frame.BackgroundTransparency = 0.08
+	frame.BackgroundTransparency = 0.06
 	frame.Parent = sg
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
 
 	local pillPadding = Instance.new("UIPadding")
-	pillPadding.PaddingLeft = UDim.new(0, 8)
-	pillPadding.PaddingRight = UDim.new(0, 10)
+	pillPadding.PaddingLeft = UDim.new(0, 12)
+	pillPadding.PaddingRight = UDim.new(0, 14)
 	pillPadding.Parent = frame
 
 	local pillLayout = Instance.new("UIListLayout")
 	pillLayout.FillDirection = Enum.FillDirection.Horizontal
 	pillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	pillLayout.Padding = UDim.new(0, 6)
+	pillLayout.Padding = UDim.new(0, 8)
 	pillLayout.Parent = frame
 
 	local pillStroke = Instance.new("UIStroke")
-	pillStroke.Thickness = 1.6
+	pillStroke.Thickness = 2.0
 	pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	pillStroke.Color = Color3.fromRGB(255, 255, 255)
 	pillStroke.Parent = frame
@@ -1154,17 +1151,17 @@ do
 	pillGrad.Parent = pillStroke
 
 	local dot = Instance.new("Frame")
-	dot.Size = UDim2.fromOffset(7, 7)
+	dot.Size = UDim2.fromOffset(9, 9)
 	dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135)
 	dot.BorderSizePixel = 0
 	dot.Parent = frame
 	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.fromOffset(72, 22)
+	lbl.Size = UDim2.fromOffset(120, 28)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 10
+	lbl.TextSize = 12
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.ClipsDescendants = true
 	lbl.TextColor3 = Color3.fromRGB(224, 242, 254)
@@ -1179,17 +1176,18 @@ do
 	UpdatePillWidthByText = function(txt)
 		local s = tostring(txt or "tawxm")
 		local ok, bounds = pcall(function()
-			return TextService:GetTextSize(s, lbl.TextSize, lbl.Font, Vector2.new(2000, 28))
+			return TextService:GetTextSize(s, lbl.TextSize, lbl.Font, Vector2.new(2000, 36))
 		end)
-		local textW = (ok and bounds and bounds.X) or (#s * 6)
+		local textW = (ok and bounds and bounds.X) or (#s * 8)
 		local vpW = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X) or 1280
-		local clampedTextW = math.clamp(math.ceil(textW) + 5, 42, math.max(100, vpW - 180))
+		local maxTextW = math.max(160, vpW - 120)
+		local clampedTextW = math.clamp(math.ceil(textW) + 14, 72, maxTextW)
 		if clampedTextW == lastTargetW then return end
 		lastTargetW = clampedTextW
 		if activeFrameTween then activeFrameTween:Cancel() end
 		if activeLabelTween then activeLabelTween:Cancel() end
-		activeLabelTween = TweenService:Create(lbl, pillTweenInfo, { Size = UDim2.fromOffset(clampedTextW, 22) })
-		activeFrameTween = TweenService:Create(frame, pillTweenInfo, { Size = UDim2.fromOffset(clampedTextW + 40, 28) })
+		activeLabelTween = TweenService:Create(lbl, pillTweenInfo, { Size = UDim2.fromOffset(clampedTextW, 28) })
+		activeFrameTween = TweenService:Create(frame, pillTweenInfo, { Size = UDim2.fromOffset(clampedTextW + 52, 36) })
 		activeLabelTween:Play()
 		activeFrameTween:Play()
 	end
@@ -1205,7 +1203,7 @@ do
 	UserInputService.InputChanged:Connect(function(input)
 		if activeInput and input == activeInput then
 			local delta = input.Position - dragStartPos
-			if not isDragging and delta.Magnitude >= 5 then isDragging = true; btnStroke.Thickness = 2.5 end
+			if not isDragging and delta.Magnitude >= 5 then isDragging = true; btnStroke.Thickness = 2.6 end
 			if isDragging then
 				toggleBtn.Position = UDim2.new(btnStartPos.X.Scale, btnStartPos.X.Offset + delta.X, btnStartPos.Y.Scale, btnStartPos.Y.Offset + delta.Y)
 			end
@@ -1214,7 +1212,7 @@ do
 	UserInputService.InputEnded:Connect(function(input)
 		if activeInput and input == activeInput then
 			local wasDragging = isDragging
-			activeInput = nil; isDragging = false; btnStroke.Thickness = 1.8
+			activeInput = nil; isDragging = false; btnStroke.Thickness = 2.0
 			if not wasDragging then pcall(ToggleWindowUI) end
 		end
 	end)
@@ -1244,7 +1242,6 @@ SetTopBarText = function(txt)
 	UpdatePillWidthByText(s)
 end
 
--- Attack Engine
 local function IsFarmingActive()
 	return Config.AutoFarmTarget or Config.AutoPirate or Config.TweenToMirage or Config.AutoYamaHop or Config.AutoTushitaHop or Config.AutoPullLever
 end
@@ -1427,7 +1424,6 @@ local function SyncAttackEngineConfig()
 end
 SyncAttackEngineConfig(); AttackEngine.Start()
 
--- Boss, Haki, Mirage, Quest Helpers
 local lockedBossPart = nil
 local function IsBossTarget(name) return BossTargets[name] == true end
 local function IsHakiColorTarget(name) return HakiColorTargets[name] == true end
@@ -1666,7 +1662,6 @@ local function CheckBossSeaMismatch(targetName, immediate)
 	return false
 end
 
--- ESP
 local espFolder = Instance.new("Folder")
 espFolder.Name = "TawxmESP"
 espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui")
@@ -1757,7 +1752,6 @@ task.spawn(function()
 	end
 end)
 
--- Server Hop
 local function NormalizeServerEntry(s)
 	if type(s) ~= "table" then return nil end
 	local jobId = s.jobid or s.jobId or s.id or s.guid
@@ -1896,7 +1890,6 @@ end
 TeleportService.TeleportInitFailed:Connect(function(who) if who == LocalPlayer and hopInFlight then SkipFailedJobAndHop("Hop failed") end end)
 GuiService.ErrorMessageChanged:Connect(function(msg) if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Hop error") end end)
 
--- Castle Raid, Yama, Tushita, Lever
 local function IsRaidActive()
 	local enemies = workspace:FindFirstChild("Enemies")
 	local count = 0
@@ -2119,7 +2112,6 @@ local function FormatHMS(sec)
 	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
 end
 
--- UI Loader (Fluent + Fallback)
 local function LoadFluentLibrary()
 	local okRaw, raw = pcall(function() return game:HttpGet(FLUENT_URL) end)
 	if not okRaw or type(raw) ~= "string" or raw == "" then
@@ -2243,8 +2235,9 @@ local function BuildFallbackUI()
 	addInfo(pStatus, "Players", "Players")
 
 	addToggle(pHop, "AutoHop", "Auto Hop", function(v)
+		checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
 		SetTopBarWorking(v or hopInFlight)
-		if v then CheckBossSeaMismatch(Config.HopTarget, false); task.spawn(function() HopToServer(Config.HopTarget, true) end) end
+		if v then CheckBossSeaMismatch(Config.HopTarget, false) end
 	end)
 	addToggle(pFarm, "AutoFarmTarget", "Auto Farm Target")
 	addToggle(pFarm, "AutoPirate", "Auto Raid Pirate (Hop)")
@@ -2313,7 +2306,7 @@ if Fluent then
 			Callback = function(v)
 				Config.AutoHop = (v == true); checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
 				MarkConfigDirty(false); SetTopBarWorking(Config.AutoHop or hopInFlight)
-				if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false); task.spawn(function() HopToServer(Config.HopTarget, true) end) end
+				if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
 			end,
 		})
 
@@ -2433,7 +2426,7 @@ end)
 
 task.spawn(function()
 	while envStore.__TAWXM_GEN__ == MY_SCRIPT_GEN do
-		task.wait(0.8)
+		task.wait(0.5)
 		pcall(UpdateServerStatusTab)
 		EnableArmamentHaki()
 
@@ -2449,29 +2442,46 @@ task.spawn(function()
 		local eventOk, eventLabel = false, nil
 		if isEvent then eventOk, eventLabel = CheckEventOrNpcPresent(targetName) end
 
-		SetTopBarWorking(Config.AutoHop == true or hopInFlight == true or Config.AutoPirate == true)
-
 		local hasTargetHere = (isBoss and isBossAlive) or (isEvent and eventOk)
-		if hasTargetHere or not Config.AutoHop or seaMismatch then checkMissingSince = nil
-		elseif not checkMissingSince then checkMissingSince = now end
+		SetTopBarWorking((Config.AutoHop == true and not hasTargetHere) or hopInFlight == true or Config.AutoPirate == true)
+
+		if hasTargetHere or not Config.AutoHop or seaMismatch then
+			checkMissingSince = nil
+		elseif not checkMissingSince then
+			checkMissingSince = now
+		end
 
 		if hopNoticeText and now < hopNoticeUntil then
 			SetTopBarText(hopNoticeText)
 		elseif not seaMismatch then
-			if now < seaNoticeUntil and seaNoticeText ~= "" then SetTopBarText(seaNoticeText)
+			if now < seaNoticeUntil and seaNoticeText ~= "" then
+				SetTopBarText(seaNoticeText)
+			elseif Config.AutoHop and hasTargetHere then
+				SetTopBarText("Found " .. tostring(eventLabel or targetName) .. " (Hold)")
 			elseif Config.AutoHop and checkMissingSince then
-				local remain = math.max(0, math.ceil(5 - (now - checkMissingSince)))
-				if remain > 0 then SetTopBarText("Chk " .. tostring(remain) .. "s")
+				local elapsed = now - checkMissingSince
+				local remain = math.max(0, math.ceil(HOP_CHECK_SECONDS - elapsed))
+				if remain > 0 then
+					SetTopBarText("Check Boss/Event/Island " .. tostring(remain) .. "s")
 				elseif not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
-					lastHopTry = now; task.spawn(function() HopToServer(targetName, false) end)
+					lastHopTry = now
+					task.spawn(function() HopToServer(targetName, false) end)
 				end
-			elseif isBoss and isBossAlive then SetTopBarText("Boss " .. tostring(targetName))
-			elseif isEvent and eventOk then SetTopBarText(eventLabel or targetName)
-			elseif questStatusLabel then SetTopBarText(questStatusLabel)
-			elseif activeBuyLabel then SetTopBarText(activeBuyLabel)
-			elseif Config.AutoFarmTarget and isBoss and not isBossAlive then SetTopBarText("Wait " .. targetName)
-			elseif activeFightLabel then SetTopBarText(activeFightLabel)
-			else SetTopBarText("tawxm") end
+			elseif isBoss and isBossAlive then
+				SetTopBarText("Boss " .. tostring(targetName))
+			elseif isEvent and eventOk then
+				SetTopBarText(eventLabel or targetName)
+			elseif questStatusLabel then
+				SetTopBarText(questStatusLabel)
+			elseif activeBuyLabel then
+				SetTopBarText(activeBuyLabel)
+			elseif Config.AutoFarmTarget and isBoss and not isBossAlive then
+				SetTopBarText("Wait " .. targetName)
+			elseif activeFightLabel then
+				SetTopBarText(activeFightLabel)
+			else
+				SetTopBarText("tawxm")
+			end
 		end
 	end
 end)
