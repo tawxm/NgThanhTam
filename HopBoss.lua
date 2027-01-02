@@ -44,7 +44,7 @@ local BOAT_FAR = 1500
 local BOAT_MAX_FLY = 12
 local WATER_SURFACE_Y = 0.0
 local HOP_CHECK_SECONDS = 5
-local NOTICE_TTL = 4.5
+local NOTICE_TTL = 2.0
 
 local CONG = {
 	SeaToHydra   = Vector3.new(-5027.0, 317.0, -3206.7),
@@ -625,34 +625,44 @@ local UpdateServerStatusTab = function() end
 local ToggleWindowUI = function() end
 local UI_Opts = {}
 local questStatusLabel, activeFightLabel, activeBuyLabel = nil, nil, nil
-local hopNoticeText, hopNoticeUntil, hopNoticePriority = nil, 0, 0
+local noticeQueue = {}
+local activeNoticeText, activeNoticeUntil, activeNoticePrio = nil, 0, 0
+local lastNoticeKey, lastNoticeAt = "", 0
 local seaNoticeText, seaNoticeUntil, lastSeaTravelAt = "", 0, 0
 
-local function SetHopNotice(txt, dur, priority)
+local function PushNotice(txt, dur, priority)
 	local s = tostring(txt or "")
-	if s == "" then
-		hopNoticeText, hopNoticeUntil, hopNoticePriority = nil, 0, 0
-		SetTopBarText("tawxm")
-		return
-	end
+	if s == "" then return end
 	local now = os.clock()
 	local prio = tonumber(priority) or 10
-	if hopNoticeText and now < hopNoticeUntil and prio < hopNoticePriority then
+	local ttl = math.clamp(tonumber(dur) or NOTICE_TTL, 0.5, NOTICE_TTL)
+	if s == lastNoticeKey and (now - lastNoticeAt) < 1.2 then return end
+	lastNoticeKey, lastNoticeAt = s, now
+	if not activeNoticeText or now >= activeNoticeUntil then
+		activeNoticeText = s
+		activeNoticeUntil = now + ttl
+		activeNoticePrio = prio
+		SetTopBarText(s)
 		return
 	end
-	hopNoticeText = s
-	hopNoticeUntil = now + math.min(tonumber(dur) or NOTICE_TTL, NOTICE_TTL)
-	hopNoticePriority = prio
-	SetTopBarText(hopNoticeText)
+	if prio > activeNoticePrio then
+		table.insert(noticeQueue, 1, { text = activeNoticeText, ttl = math.max(0.6, activeNoticeUntil - now), prio = activeNoticePrio })
+		activeNoticeText = s
+		activeNoticeUntil = now + ttl
+		activeNoticePrio = prio
+		SetTopBarText(s)
+		return
+	end
+	if #noticeQueue >= 6 then table.remove(noticeQueue, 1) end
+	table.insert(noticeQueue, { text = s, ttl = ttl, prio = prio })
+end
+
+local function SetHopNotice(txt, dur, priority)
+	PushNotice(txt, dur or NOTICE_TTL, priority or 20)
 end
 
 local function SetTopBarStatus(txt, _)
-	local now = os.clock()
-	if hopNoticeText and now < hopNoticeUntil then
-		SetTopBarText(hopNoticeText)
-		return
-	end
-	SetTopBarText(tostring(txt or "tawxm"))
+	PushNotice(txt, NOTICE_TTL, 8)
 end
 
 local function SetToggleValue(key, val)
@@ -1033,7 +1043,7 @@ local function HopToServer(targetName, immediate)
 	hopGeneration = hopGeneration + 1
 	local myGen = hopGeneration
 	local useFresh = forceFreshNextHop; forceFreshNextHop = false
-	SetHopNotice("Searching Server for " .. targetName, NOTICE_TTL, 35)
+	SetHopNotice("Hop to JobId: Searching " .. targetName, NOTICE_TTL, 35)
 	local deadline = os.clock() + Config.HopSearchTimeout
 	local attempt, jobId = 0, nil
 	while os.clock() < deadline and myGen == hopGeneration do
@@ -1049,6 +1059,7 @@ local function HopToServer(targetName, immediate)
 		forceFreshNextHop = true
 		hopAttemptedThisServer, hopInFlight, busy = false, false, false; return false
 	end
+	SetHopNotice("Found Server: " .. string.sub(jobId, 1, 8), NOTICE_TTL, 45)
 	hopInFlight, busy = false, false
 	return TeleportToJobId(jobId, "Hop to JobId: " .. jobId)
 end
@@ -1464,8 +1475,8 @@ local function StepFollowTarget(targetPart, label, dt)
 	local model = targetPart:FindFirstAncestorOfClass("Model")
 	local mHum = model and model:FindFirstChildOfClass("Humanoid")
 	if not mHum or mHum.Health <= 0 then return end
-	activeFightLabel = tostring(label or "Attacking Target"); SetTopBarStatus(activeFightLabel, 3)
-	local clean = activeFightLabel:gsub("^Attacking Boss ", "")
+	activeFightLabel = tostring(label or "Fight Boss"); SetTopBarStatus(activeFightLabel, 3)
+	local clean = activeFightLabel:gsub("^Fight ", ""):gsub("^Attacking Boss ", "")
 	local lower = string.lower(clean)
 	if lower:find("cake prince", 1, true) or lower:find("dough king", 1, true) or lower:find("cake queen", 1, true) then
 		if CharNav.EnterCakeDomainIfNeeded(clean, targetPart.Position, true, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end) then return end
@@ -1553,7 +1564,7 @@ local function RunAutoBuyHakiLoop()
 	hakiRunning = false
 end
 
-local lastRaidHopAt = 0
+local lastRaidHopAt, raidMissingSince = 0, nil
 local function StepCastleRaid(dt, allowHop)
 	local char, hum, hrp = CharNav.GetState()
 	if not char or not hum then return end
@@ -1573,15 +1584,32 @@ local function StepCastleRaid(dt, allowHop)
 			end
 		end
 	end
-	if bestPart then StepFollowTarget(bestPart, "Auto Raid Sea Castle (Hop)", dt); return end
-	questStatusLabel = "Auto Raid Sea Castle (Hop)"; SetTopBarStatus(questStatusLabel, 3)
+	if bestPart then
+		raidMissingSince = nil
+		StepFollowTarget(bestPart, "Fight " .. tostring(bestName or "Raid Castle"), dt)
+		return
+	end
 	if not allowHop then return end
 	local now = os.clock()
+	if not raidMissingSince then raidMissingSince = now end
+	local remain = math.max(0, math.ceil(HOP_CHECK_SECONDS - (now - raidMissingSince)))
+	if remain > 0 then
+		questStatusLabel = "Check Event " .. tostring(remain) .. "s -> Hop Raid Castle"
+		SetTopBarStatus(questStatusLabel, 3)
+		return
+	end
 	if not hopInFlight and not busy and (now - lastRaidHopAt) >= 6 then
 		lastRaidHopAt = now
+		SetHopNotice("Hop to JobId: Searching Raid Castle", NOTICE_TTL, 35)
 		task.spawn(function()
 			local jobId = FetchServer("Raid Castle", true)
-			if jobId then TeleportToJobId(jobId, "Hop to JobId: " .. jobId) end
+			if jobId then
+				SetHopNotice("Found Server: " .. string.sub(jobId, 1, 8), NOTICE_TTL, 45)
+				TeleportToJobId(jobId, "Hop to JobId: " .. jobId)
+			else
+				raidMissingSince = os.clock()
+				SetHopNotice("No Server Found for Raid Castle, Retrying", NOTICE_TTL, 35)
+			end
 		end)
 	end
 end
@@ -1642,7 +1670,7 @@ local function RunAutoYamaLoop()
 				Core.InvokeCommF("EliteHunter")
 				while Config.AutoYamaHop and foundModel.Parent and foundHum.Health > 0 and foundRoot.Parent do
 					local dt = RunService.Heartbeat:Wait()
-					CharNav.GlideTo(foundRoot.Position + Vector3.new(0, 8, 0), "Elite (" .. progress .. "/30)", dt, false, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end)
+					CharNav.GlideTo(foundRoot.Position + Vector3.new(0, 8, 0), "Fight " .. foundModel.Name, dt, false, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end)
 					EnableArmamentHaki(); AttackEngine.AttackModel(foundModel, foundRoot, Config.Range)
 				end
 			else
@@ -1665,6 +1693,7 @@ local function HopToIndraTushita()
 			if not Config.AutoTushitaHop then return end
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
+				SetHopNotice("Found Server: " .. string.sub(tostring(s.jobid), 1, 8), NOTICE_TTL, 45)
 				SetHopNotice("Hop to JobId: " .. tostring(s.jobid), NOTICE_TTL, 50)
 				pcall(Core.SaveConfig); SyncAutoLoadQueue()
 				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(8)
@@ -1674,6 +1703,7 @@ local function HopToIndraTushita()
 	local randomJob = FetchRobloxFallbackServer()
 	if randomJob and browser then
 		tried[randomJob] = true
+		SetHopNotice("Found Server: " .. string.sub(randomJob, 1, 8), NOTICE_TTL, 45)
 		SetHopNotice("Hop to JobId: " .. randomJob, NOTICE_TTL, 50)
 		pcall(Core.SaveConfig); SyncAutoLoadQueue()
 		pcall(function() browser:InvokeServer("teleport", randomJob) end)
@@ -1697,7 +1727,7 @@ local function RunAutoTushitaLoop()
 				local hum = model:FindFirstChildOfClass("Humanoid")
 				while Config.AutoTushitaHop and model.Parent and hum and hum.Health > 0 and hrpBoss.Parent do
 					local dt = RunService.Heartbeat:Wait()
-					CharNav.GlideTo(hrpBoss.Position + Vector3.new(0, 8, 0), "Auto Kill Longma", dt, false, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end)
+					CharNav.GlideTo(hrpBoss.Position + Vector3.new(0, 8, 0), "Fight Longma", dt, false, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end)
 					EnableArmamentHaki(); AttackEngine.AttackModel(model, hrpBoss, Config.Range)
 				end
 			else
@@ -2038,7 +2068,7 @@ if Window then
 
 	if Tabs.Farm then
 		AddToggle(Tabs.Farm, "AutoFarmTarget", "Auto Farm Target", Config.AutoFarmTarget, function(v) Config.AutoFarmTarget = v; Core.MarkConfigDirty(false); if v then SetHopNotice("Auto Farm Target: " .. Config.HopTarget, NOTICE_TTL, 15) end end)
-		AddToggle(Tabs.Farm, "AutoPirate", "Auto Raid Sea Castle (Hop)", Config.AutoPirate, function(v) Config.AutoPirate = v; lastRaidHopAt = 0; Core.MarkConfigDirty(false); if v then SetHopNotice("Auto Raid Sea Castle (Hop)", NOTICE_TTL, 15) end end)
+		AddToggle(Tabs.Farm, "AutoPirate", "Auto Raid Sea Castle (Hop)", Config.AutoPirate, function(v) Config.AutoPirate = v; lastRaidHopAt = 0; raidMissingSince = nil; Core.MarkConfigDirty(false); if v then SetHopNotice("Auto Raid Sea Castle (Hop)", NOTICE_TTL, 15) end end)
 		AddToggle(Tabs.Farm, "AutoYamaHop", "Auto Get Yama", Config.AutoYamaHop, function(v) Config.AutoYamaHop = v; Core.MarkConfigDirty(false); if v then task.spawn(RunAutoYamaLoop) end end)
 		AddToggle(Tabs.Farm, "AutoTushitaHop", "Auto Get Tushita", Config.AutoTushitaHop, function(v) Config.AutoTushitaHop = v; Core.MarkConfigDirty(false); if v then task.spawn(RunAutoTushitaLoop) end end)
 		AddToggle(Tabs.Farm, "AutoPullLever", "Auto Pull Lever", Config.AutoPullLever, function(v) Config.AutoPullLever = v; Core.MarkConfigDirty(false) end)
@@ -2117,14 +2147,21 @@ UserInputService.InputBegan:Connect(function(input, gp) if not gp and input.KeyC
 
 task.spawn(function()
 	while Core.Alive() do
-		task.wait(0.5)
+		task.wait(0.25)
 		pcall(UpdateServerStatusTab); pcall(JoinTeam, Config.JoinTeam); pcall(EnableArmamentHaki)
 		local now = os.clock()
-		if hopNoticeText and now >= hopNoticeUntil then
-			hopNoticeText, hopNoticePriority = nil, 0
-			SetTopBarText("tawxm")
-		end
 		if seaNoticeText ~= "" and now >= seaNoticeUntil then seaNoticeText = "" end
+		if activeNoticeText and now >= activeNoticeUntil then
+			local nextItem = table.remove(noticeQueue, 1)
+			if nextItem then
+				activeNoticeText = nextItem.text
+				activeNoticeUntil = now + math.min(nextItem.ttl, NOTICE_TTL)
+				activeNoticePrio = nextItem.prio
+			else
+				activeNoticeText, activeNoticePrio = nil, 0
+			end
+		end
+
 		local targetName = Config.HopTarget
 		local isBoss, isEvent, isIsland = IsBossTarget(targetName), IsEventTarget(targetName), IsIslandTarget(targetName)
 		local seaMismatch = (Config.AutoHop and isBoss) and CheckBossSeaMismatch(targetName, false) or false
@@ -2135,8 +2172,9 @@ task.spawn(function()
 		local hasTargetHere = (isBoss and isBossAlive) or ((isEvent or isIsland) and eventOk)
 		SetTopBarWorking((Config.AutoHop and not hasTargetHere) or hopInFlight or Config.AutoPirate or BoatNav.running)
 		if hasTargetHere or not Config.AutoHop or seaMismatch then checkMissingSince = nil elseif not checkMissingSince then checkMissingSince = now end
-		if hopNoticeText and now < hopNoticeUntil then
-			SetTopBarText(hopNoticeText)
+
+		if activeNoticeText and now < activeNoticeUntil then
+			SetTopBarText(activeNoticeText)
 		elseif Config.AutoHop and not seaMismatch and checkMissingSince and not hasTargetHere then
 			local remain = math.max(0, math.ceil(HOP_CHECK_SECONDS - (now - checkMissingSince)))
 			if remain > 0 then
@@ -2181,7 +2219,7 @@ RunService.Heartbeat:Connect(function(dt)
 		local bossPart, alive, model = FindLiveBoss(Config.HopTarget)
 		if alive and bossPart then
 			HookBossDeath(model, Config.HopTarget)
-			StepFollowTarget(bossPart, "Attacking Boss " .. tostring(Config.HopTarget), dt)
+			StepFollowTarget(bossPart, "Fight " .. tostring(Config.HopTarget), dt)
 		else
 			questStatusLabel = "Wait " .. tostring(Config.HopTarget) .. " (Hopping)"
 			SetTopBarStatus(questStatusLabel, 3)
