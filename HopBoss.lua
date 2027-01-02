@@ -84,7 +84,7 @@ local PORTAL_ROUTES = {
 	["SeaCastle->Mansion"] = { Name = "SeaToMansion", DestIsland = "Mansion", Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
 	["Mansion->SeaCastle"] = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
 	["SeaCastle->Tiki"] = { Name = "SeaToTiki", DestIsland = "Tiki", Entrance = CONG.SeaToTiki, Dest = CONG.TikiToSea },
-	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.SeaToTiki },
+	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.TikiToSea },
 }
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
@@ -167,7 +167,6 @@ local function DestroyOldUI()
 						or obj.Name == "TawxmESP"
 						or obj.Name == "AutoThuyen"
 						or obj.Name == "TawxmFallbackUI"
-						or obj.Name == "Fluent"
 						or tostring(obj:GetAttribute("TawxmUI")) == "1"
 					) then
 						pcall(function() obj:Destroy() end)
@@ -388,11 +387,10 @@ BossSeaMap["rip_indra"] = "Sea 3"
 local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelDressrosa" }, ["Sea 3"] = { "TravelZou" } }
 
 -- =========================================================
--- NOTICE ENGINE (Ordered queue + in-place countdown + 4s hold)
+-- NOTICE ENGINE (Ổn định, đúng thứ tự FIFO + ưu tiên)
 -- =========================================================
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
-local UpdateServerStatusTab = function() end
 local ToggleWindowUI = function() end
 local UI_Controls = {}
 
@@ -433,7 +431,7 @@ function NoticeEngine.Push(text, priority)
 		return
 	end
 
-	if prio >= 40 and prio > NoticeEngine.currentPrio and (now - (NoticeEngine.currentUntil - NOTICE_TTL)) >= 0.8 then
+	if prio >= 40 and prio > NoticeEngine.currentPrio and (now - (NoticeEngine.currentUntil - NOTICE_TTL)) >= 0.6 then
 		table.insert(NoticeEngine.queue, 1, {
 			text = NoticeEngine.current,
 			key = NoticeEngine.currentKey,
@@ -489,17 +487,9 @@ function NoticeEngine.Tick()
 	return display
 end
 
-local function PushNotice(txt, _, priority)
-	NoticeEngine.Push(txt, priority or 10)
-end
-
-local function SetHopNotice(txt, _, priority)
-	NoticeEngine.Push(txt, priority or 25)
-end
-
-local function SetTopBarStatus(txt, _)
-	NoticeEngine.Push(txt, 12)
-end
+local function PushNotice(txt, _, priority) NoticeEngine.Push(txt, priority or 10) end
+local function SetHopNotice(txt, _, priority) NoticeEngine.Push(txt, priority or 25) end
+local function SetTopBarStatus(txt, _) NoticeEngine.Push(txt, 12) end
 
 local function SetToggleValue(key, val)
 	Config[key] = val
@@ -516,9 +506,7 @@ local waterWalkPart = nil
 local portalState = { lastUseAt = 0, holdUntil = 0, lastPos = nil, lastRouteName = nil, stuckCount = 0 }
 local cakeDomainEntered, cakeDomainCooldownUntil = false, 0
 
-function CharNav.IsAlive(inst)
-	return typeof(inst) == "Instance" and inst.Parent ~= nil
-end
+function CharNav.IsAlive(inst) return typeof(inst) == "Instance" and inst.Parent ~= nil end
 
 function CharNav.GetHRP(model)
 	if not CharNav.IsAlive(model) then return nil end
@@ -688,9 +676,7 @@ function CharNav.ExitCursedShipIfNeeded(dt, onStatus)
 	return not CharNav.GlideTo(CURSED_SHIP_EXIT_POS, "Leaving Cursed Ship", dt, false, onStatus)
 end
 
-function CharNav.ResetDomainState()
-	cakeDomainEntered = false
-end
+function CharNav.ResetDomainState() cakeDomainEntered = false end
 
 function CharNav.EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive, onStatus)
 	local _, _, hrp = CharNav.GetState()
@@ -699,13 +685,8 @@ function CharNav.EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive, onStatu
 	if bossName == "Cake Prince" or bossName == "Dough King" then
 		local distToPortal = (hrp.Position - CAKE_PRINCE_DOUGH_POS).Magnitude
 		local distToBoss = targetPos and (hrp.Position - targetPos).Magnitude or math.huge
-		if distToBoss <= 220 then
-			cakeDomainEntered = true
-			return false
-		end
-		if cakeDomainEntered and distToPortal > 400 and distToBoss > 600 then
-			cakeDomainEntered = false
-		end
+		if distToBoss <= 220 then cakeDomainEntered = true; return false end
+		if cakeDomainEntered and distToPortal > 400 and distToBoss > 600 then cakeDomainEntered = false end
 		if not cakeDomainEntered and distToPortal > 120 and now >= cakeDomainCooldownUntil then
 			cakeDomainEntered = true; cakeDomainCooldownUntil = now + 8
 			CharNav.TeleportDirect(CAKE_PRINCE_DOUGH_POS, targetPos)
@@ -734,11 +715,8 @@ task.spawn(function()
 					waterWalkPart = Instance.new("Part")
 					waterWalkPart.Name = "TawxmWaterWalkPart"
 					waterWalkPart.Size = Vector3.new(28, 1, 28)
-					waterWalkPart.Anchored = true
-					waterWalkPart.Transparency = 1
-					waterWalkPart.CanCollide = true
-					waterWalkPart.Material = Enum.Material.SmoothPlastic
-					waterWalkPart.Parent = workspace
+					waterWalkPart.Anchored = true; waterWalkPart.Transparency = 1; waterWalkPart.CanCollide = true
+					waterWalkPart.Material = Enum.Material.SmoothPlastic; waterWalkPart.Parent = workspace
 				end
 				local surfaceY = WATER_SURFACE_Y
 				local params = RaycastParams.new()
@@ -891,7 +869,8 @@ end
 
 local function FindMirageIsland()
 	local map = workspace:FindFirstChild("Map")
-	local locations = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations")
+	local wo = workspace:FindFirstChild("_WorldOrigin")
+	local locations = wo and wo:FindFirstChild("Locations")
 	local island = (map and map:FindFirstChild("MysticIsland")) or (locations and locations:FindFirstChild("Mirage Island"))
 	if not island then return nil end
 	local pivot = island:GetPivot()
@@ -936,7 +915,8 @@ local function GetMoonPercent()
 end
 
 local function GetServerUptimeSec()
-	local locations = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations")
+	local wo = workspace:FindFirstChild("_WorldOrigin")
+	local locations = wo and wo:FindFirstChild("Locations")
 	if locations and type(workspace.GetServerTimeNow) == "function" then
 		local best
 		for _, c in ipairs(locations:GetChildren()) do
@@ -1042,9 +1022,11 @@ local function FetchServersForTarget(targetName, forceFresh)
 		end
 	end
 	for i = #entries, 1, -1 do
-		local ok, t = pcall(DateTime.fromIsoDate, entries[i].created)
-		if ok and t and DateTime.now().UnixTimestamp - t.UnixTimestamp > 300 then
-			table.remove(entries, i)
+		if entries[i].created ~= "" then
+			local ok, t = pcall(DateTime.fromIsoDate, entries[i].created)
+			if ok and t and DateTime.now().UnixTimestamp - t.UnixTimestamp > 300 then
+				table.remove(entries, i)
+			end
 		end
 	end
 	table.sort(entries, function(a, b) return a.created > b.created end)
@@ -1138,6 +1120,10 @@ local function TeleportToJobId(jobId, labelText)
 	end
 	if not teleOk then
 		teleOk = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
+	end
+	if not teleOk then
+		SkipFailedJobAndHop("Teleport failed — trying another server")
+		return false
 	end
 	task.delay(7, function() if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Took too long to join — trying another server") end end)
 	return true
@@ -1589,9 +1575,7 @@ local function NotifyBossKilled(bossName)
 	local key = clean .. "|" .. tostring(game.JobId)
 	if reportedBossKills[key] then return end
 	reportedBossKills[key] = true
-	task.spawn(function()
-		Core.SendBossWebhook(clean, lastServerCountCache)
-	end)
+	task.spawn(function() Core.SendBossWebhook(clean, lastServerCountCache) end)
 end
 
 local function FindLiveBoss(bossName)
@@ -2063,7 +2047,7 @@ do
 	local borderGrad = Instance.new("UIGradient"); borderGrad.Color = idleGrad; borderGrad.Parent = btnStroke
 
 	local frame = Instance.new("Frame"); frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0)
-	frame.Position = UDim2.new(0.5, 0, 0, 4); frame.Size = UDim2.fromOffset(120, 28); frame.ClipsDescendants = true
+	frame.Position = UDim2.new(0.5, 0, 0, 4); frame.Size = UDim2.fromOffset(180, 28); frame.ClipsDescendants = true
 	frame.BackgroundColor3 = Color3.fromRGB(10, 18, 30); frame.BackgroundTransparency = 0.08; frame.Parent = sg
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
 
@@ -2075,8 +2059,8 @@ do
 	local dot = Instance.new("Frame"); dot.Size = UDim2.fromOffset(7, 7); dot.BackgroundColor3 = Color3.fromRGB(120, 125, 135); dot.BorderSizePixel = 0; dot.Parent = frame
 	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
-	local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.fromOffset(90, 22); lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 11; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ClipsDescendants = true
+	local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.fromOffset(150, 22); lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 11; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ClipsDescendants = false
 	lbl.TextColor3 = Color3.fromRGB(224, 242, 254); lbl.Text = "tawxm • Waiting"; lbl.Parent = frame
 	TopHudLabel = lbl
 
@@ -2087,13 +2071,13 @@ do
 		local ok, bounds = pcall(function() return TextService:GetTextSize(s, lbl.TextSize, lbl.Font, Vector2.new(2000, 28)) end)
 		local textW = (ok and bounds and bounds.X) or (#s * 7)
 		local vpW = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X) or 1280
-		local clamped = math.clamp(math.ceil(textW) + 10, 56, math.max(120, vpW - 140))
+		local clamped = math.clamp(math.ceil(textW) + 12, 90, math.max(160, vpW - 140))
 		if clamped == lastTargetW then return end
 		lastTargetW = clamped
 		if activeFrameTween then activeFrameTween:Cancel() end
 		if activeLabelTween then activeLabelTween:Cancel() end
 		activeLabelTween = TweenService:Create(lbl, pillTweenInfo, { Size = UDim2.fromOffset(clamped, 22) })
-		activeFrameTween = TweenService:Create(frame, pillTweenInfo, { Size = UDim2.fromOffset(clamped + 38, 28) })
+		activeFrameTween = TweenService:Create(frame, pillTweenInfo, { Size = UDim2.fromOffset(clamped + 40, 28) })
 		activeLabelTween:Play(); activeFrameTween:Play()
 	end
 
@@ -2177,15 +2161,6 @@ if SN and type(SN.CreateWindow) == "function" then
 	if okWin and win then
 		Window = win
 		envStore.__TAWXM_SN_WINDOW__ = Window
-	end
-	if type(SN.Notify) == "function" then
-		local origNotify = SN.Notify
-		SN.Notify = function(self, opts)
-			if type(opts) == "table" and opts.Content then
-				NoticeEngine.Push(tostring(opts.Content), 30)
-			end
-			return pcall(origNotify, self, opts)
-		end
 	end
 end
 
@@ -2472,14 +2447,15 @@ if Window then
 	if type(TabSet.CreateSettingsSection) == "function" then pcall(function() TabSet:CreateSettingsSection() end) end
 	if type(TabSet.CreateConfigSection) == "function" then pcall(function() TabSet:CreateConfigSection() end) end
 
-	-- Server Status Loop (ScriptNow labels)
+	-- Server Status Loop (an toàn khi chưa load xong map)
 	task.spawn(function()
 		local green, grey = Color3.fromRGB(80, 220, 120), Color3.fromRGB(160, 160, 160)
 		local function fmt(t)
 			t = math.max(0, math.floor(t))
 			return string.format("%02d:%02d:%02d", t // 3600, t % 3600 // 60, t % 60)
 		end
-		local locations = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations")
+		local wo = workspace:FindFirstChild("_WorldOrigin")
+		local locations = wo and wo:FindFirstChild("Locations")
 		local base = {}
 		if locations then
 			for _, c in ipairs(locations:GetChildren()) do base[c.Name] = true end
@@ -2594,28 +2570,35 @@ if Window then
 		if conn then conn:Disconnect() end
 	end)
 
-	pcall(function() Window:LoadConfig() end)
+	if type(Window.LoadConfig) == "function" then pcall(function() Window:LoadConfig() end) end
 else
 	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false; sg.Parent = Core.GetGuiParent()
 	local box = Instance.new("Frame"); box.Size = UDim2.fromOffset(230, 150); box.Position = UDim2.new(0, 76, 0.5, -75); box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Parent = sg
 	fallbackFrame = box
 end
 
+-- Bật/tắt UI theo chuẩn Window:Toggle() + fallback GUI an toàn
 ToggleWindowUI = function()
 	if fallbackFrame then
 		fallbackFrame.Visible = not fallbackFrame.Visible
-	elseif Window and type(Window.Toggle) == "function" then
-		pcall(function() Window:Toggle() end)
+		return
 	end
-end
-
-local function FormatHMS(sec)
-	sec = math.max(0, math.floor(sec or 0))
-	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
-end
-
-UpdateServerStatusTab = function()
-	-- Đã chuyển sang vòng lặp Server tab riêng dùng ScriptNow labels
+	if Window and type(Window.Toggle) == "function" then
+		local ok = pcall(function() Window:Toggle() end)
+		if ok then return end
+	end
+	local guiRoot = Core.GetGuiParent()
+	if guiRoot then
+		for _, obj in ipairs(guiRoot:GetChildren()) do
+			if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and obj.Name ~= "TawxmFallbackUI" then
+				local n = string.lower(obj.Name)
+				if n:find("scriptnow", 1, true) or n:find("sn", 1, true) or n:find("tawxm", 1, true) or obj:FindFirstChildWhichIsA("Frame", true) then
+					obj.Enabled = not obj.Enabled
+					return
+				end
+			end
+		end
+	end
 end
 
 SyncAutoLoadQueue(); BoatNav.Sync()
