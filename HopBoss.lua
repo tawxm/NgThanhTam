@@ -179,9 +179,10 @@ end)
 local function SendGameNotification(colorName, text)
 	local msg = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if msg == "" then return end
+	local formatted = "<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>"
 	if GameNotiModule and type(GameNotiModule.new) == "function" then
 		local ok = pcall(function()
-			local n = GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>")
+			local n = GameNotiModule.new(formatted)
 			if n and type(n.Display) == "function" then n:Display() end
 		end)
 		if ok then return end
@@ -190,7 +191,7 @@ local function SendGameNotification(colorName, text)
 		local m = ReplicatedStorage:FindFirstChild("Notification")
 		if m and m:IsA("ModuleScript") then
 			GameNotiModule = require(m)
-			local n = GameNotiModule.new("<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>")
+			local n = GameNotiModule.new(formatted)
 			if n and type(n.Display) == "function" then n:Display() end
 		end
 	end)
@@ -213,12 +214,11 @@ end
 function Core.GetGuiParent()
 	local ok, g = pcall(function() return gethui and gethui() end)
 	if ok and typeof(g) == "Instance" then return g end
+	local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
+	if pg then return pg end
 	local ok2, cg = pcall(function() return CoreGui end)
-	if ok2 and typeof(cg) == "Instance" then
-		local testOk = pcall(function() local f = Instance.new("Folder"); f.Parent = cg; f:Destroy() end)
-		if testOk then return cg end
-	end
-	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+	if ok2 and typeof(cg) == "Instance" then return cg end
+	return LocalPlayer:WaitForChild("PlayerGui", 5)
 end
 
 local function DestroyOldUI()
@@ -2075,7 +2075,8 @@ end
 -- =========================================================
 -- SEA EVENT ISLAND ESP
 -- =========================================================
-local espFolder = Instance.new("Folder"); espFolder.Name = "TawxmESP"; espFolder.Parent = Core.GetGuiParent()
+local espFolder = Instance.new("Folder"); espFolder.Name = "TawxmESP"
+pcall(function() espFolder.Parent = Core.GetGuiParent() end)
 local espObjects = {}
 
 local function ClearESP()
@@ -2169,7 +2170,8 @@ local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
 do
 	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmTopBar"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true; sg.DisplayOrder = 10000
-	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; sg.Parent = Core.GetGuiParent()
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	pcall(function() sg.Parent = Core.GetGuiParent() end)
 
 	local toggleBtn = Instance.new("ImageButton"); toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5)
 	toggleBtn.Position = UDim2.new(0, 8, 0.5, 0); toggleBtn.Size = UDim2.fromOffset(58, 58)
@@ -2571,7 +2573,13 @@ if Window then
 
 	task.spawn(function()
 		local green, grey = Color3.fromRGB(80, 220, 120), Color3.fromRGB(160, 160, 160)
-		local function fmt(t) t = math.max(0, math.floor(t)); return string.format("%02d:%02d:%02d", t // 3600, t % 3600 // 60, t % 60) end
+		local function fmt(t)
+			t = math.max(0, math.floor(t))
+			local h = math.floor(t / 3600)
+			local m = math.floor((t % 3600) / 60)
+			local s = t % 60
+			return string.format("%02d:%02d:%02d", h, m, s)
+		end
 		local wo = workspace:FindFirstChild("_WorldOrigin")
 		local locations = wo and wo:FindFirstChild("Locations")
 		local base = {}
@@ -2615,7 +2623,7 @@ if Window then
 				if start and type(workspace.GetServerTimeNow) == "function" then
 					local up = workspace:GetServerTimeNow() - start
 					SafeSetLabel(statusLabels.up, "Server Age: " .. fmt(up))
-					SafeSetLabel(statusLabels.spawn, "Next Spawn: " .. fmt(FOUR_HOURS - up % FOUR_HOURS))
+					SafeSetLabel(statusLabels.spawn, "Next Spawn: " .. fmt(FOUR_HOURS - (up % FOUR_HOURS)))
 				else
 					SafeSetLabel(statusLabels.up, "Server Age: " .. fmt(GetServerUptimeSec()))
 					SafeSetLabel(statusLabels.spawn, "Next Spawn: " .. fmt(FOUR_HOURS - (GetServerUptimeSec() % FOUR_HOURS)))
@@ -2689,7 +2697,8 @@ if Window then
 		task.delay(0.2, HideBuiltinScriptNowToggle)
 	end
 else
-	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false; sg.Parent = Core.GetGuiParent()
+	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false
+	pcall(function() sg.Parent = Core.GetGuiParent() end)
 	local box = Instance.new("Frame"); box.Size = UDim2.fromOffset(230, 150); box.Position = UDim2.new(0, 76, 0.5, -75); box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Parent = sg
 	fallbackFrame = box
 end
