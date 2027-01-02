@@ -48,10 +48,8 @@ do
 	end
 end
 
-local ConfigFile = "tawxm_config.json"
 local DEFAULT_AUTOLOAD_SCRIPT = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/tawxm/NgThanhTam/refs/heads/main/HopBoss.lua"))()'
-local TOGGLE_IMAGE_URL = "https://i.ibb.co/vx2SbTw4/2300.png"
-local TOGGLE_FALLBACK_ASSET_ID = "rbxassetid://93294560431909"
+local TOGGLE_BUTTON_TEXTURE = "rbxassetid://121360214592634"
 local FOUR_HOURS = 4 * 3600
 local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
 local CASTLE_RADIUS = 1800
@@ -227,59 +225,6 @@ local function HttpGetSafe(url)
 	return nil
 end
 
-local function IsImageBytes(raw)
-	if type(raw) ~= "string" or #raw < 16 then return false end
-	if raw:sub(1, 4) == "\137PNG" then return true end
-	if raw:byte(1) == 0xFF and raw:byte(2) == 0xD8 and raw:byte(3) == 0xFF then return true end
-	if raw:sub(1, 4) == "RIFF" and raw:sub(9, 12) == "WEBP" then return true end
-	return false
-end
-
-local function SafeRemoveFile(path)
-	if type(delfile) == "function" and type(isfile) == "function" then
-		pcall(function()
-			if isfile(path) then delfile(path) end
-		end)
-	end
-end
-
-local function ToCustomAsset(path)
-	local assetFn = (type(getcustomasset) == "function" and getcustomasset)
-		or (type(getsynasset) == "function" and getsynasset)
-	if not assetFn then return nil end
-	local ok, asset = pcall(assetFn, path)
-	if ok and type(asset) == "string" and asset ~= "" then return asset end
-	return nil
-end
-
-local function LoadToggleImageFromHttps()
-	local filePaths = { "tawxm_toggle_btn.png", "tawxm_btn.png" }
-	if type(isfile) == "function" and type(readfile) == "function" then
-		for _, p in ipairs(filePaths) do
-			local okRead, oldRaw = pcall(readfile, p)
-			if okRead and IsImageBytes(oldRaw) then
-				local cached = ToCustomAsset(p)
-				if cached then return cached end
-			else
-				SafeRemoveFile(p)
-			end
-		end
-	end
-	local bytes = HttpGetSafe(TOGGLE_IMAGE_URL)
-	if IsImageBytes(bytes) and type(writefile) == "function" then
-		for _, p in ipairs(filePaths) do
-			SafeRemoveFile(p)
-			local okWrite = pcall(writefile, p, bytes)
-			if okWrite then
-				task.wait(0.05)
-				local asset = ToCustomAsset(p)
-				if asset then return asset end
-			end
-		end
-	end
-	return TOGGLE_FALLBACK_ASSET_ID
-end
-
 local function GetCommF()
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local commF = remotes and remotes:FindFirstChild("CommF_")
@@ -311,36 +256,6 @@ local function GetCurrentSea()
 	return "Unknown Sea"
 end
 
-local function SaveConfig()
-	if type(writefile) == "function" then
-		pcall(function() writefile(ConfigFile, HttpService:JSONEncode(Config)) end)
-	end
-end
-
-local function LoadConfig()
-	if type(isfile) == "function" and type(readfile) == "function" and isfile(ConfigFile) then
-		local ok, raw = pcall(readfile, ConfigFile)
-		if ok and type(raw) == "string" and raw ~= "" then
-			local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-			if okDec and type(decoded) == "table" then
-				for k, v in pairs(decoded) do
-					if Config[k] ~= nil and type(v) == type(Config[k]) then
-						Config[k] = v
-					end
-				end
-			end
-		end
-	end
-	if type(Config.HopTarget) ~= "string" or Config.HopTarget == "" then
-		Config.HopTarget = "Dough King"
-	end
-	if type(Config.ManualTarget) ~= "string" or Config.ManualTarget == "" then
-		Config.ManualTarget = Config.HopTarget
-	end
-	Config.AutoLoadScript = true
-end
-LoadConfig()
-
 local lastBusoToggle = 0
 local function EnableArmamentHaki()
 	local char = LocalPlayer.Character
@@ -370,7 +285,6 @@ end
 
 LocalPlayer.OnTeleport:Connect(function(state)
 	if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
-		SaveConfig()
 		envStore.__TAWXM_RUNNING__ = false
 		SyncAutoLoadQueue()
 	end
@@ -411,7 +325,6 @@ end
 
 local function SetToggleValue(key, val)
 	Config[key] = val
-	SaveConfig()
 	local t = UI_Toggles[key]
 	if t and type(t.SetValue) == "function" then pcall(function() t:SetValue(val) end) end
 end
@@ -1085,7 +998,7 @@ do
 	toggleBtn.ImageColor3 = Color3.new(1, 1, 1)
 	toggleBtn.ImageTransparency = 0
 	toggleBtn.ZIndex = 5
-	toggleBtn.Image = TOGGLE_FALLBACK_ASSET_ID
+	toggleBtn.Image = TOGGLE_BUTTON_TEXTURE
 	toggleBtn.Parent = sg
 	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
 
@@ -1123,9 +1036,8 @@ do
 	fallbackLbl.Parent = toggleBtn
 
 	task.spawn(function()
-		local asset = LoadToggleImageFromHttps()
 		if not toggleBtn.Parent then return end
-		toggleBtn.Image = (asset and asset ~= "") and asset or TOGGLE_FALLBACK_ASSET_ID
+		toggleBtn.Image = TOGGLE_BUTTON_TEXTURE
 		for _ = 1, 16 do
 			task.wait(0.25)
 			if not toggleBtn.Parent then return end
@@ -1133,10 +1045,6 @@ do
 				fallbackLbl.Visible = false
 				return
 			end
-		end
-		if toggleBtn.Parent and toggleBtn.Image ~= TOGGLE_FALLBACK_ASSET_ID then
-			toggleBtn.Image = TOGGLE_FALLBACK_ASSET_ID
-			task.wait(1.0)
 		end
 		if toggleBtn.Parent then
 			fallbackLbl.Visible = not (toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero)
@@ -1251,8 +1159,9 @@ do
 		if activeInput and input == activeInput then
 			local wasDragging = isDragging
 			activeInput = nil; isDragging = false; btnStroke.Thickness = 2.2
-			if not wasDragging and FluentWindow and FluentWindow.Minimize then
-				pcall(function() FluentWindow:Minimize() end)
+			if not wasDragging and FluentWindow then
+				if type(FluentWindow.Minimize) == "function" then pcall(function() FluentWindow:Minimize() end)
+				elseif type(FluentWindow.Toggle) == "function" then pcall(function() FluentWindow:Toggle() end) end
 			end
 		end
 	end)
@@ -1704,7 +1613,6 @@ local function TravelToSea(requiredSea)
 	lastSeaTravelAt = now; seaTravelAttempted = true
 	local msg = "TP " .. requiredSea
 	seaNoticeText = msg; seaNoticeUntil = now + 5; SetHopNotice(msg, 6)
-	SaveConfig()
 	SyncAutoLoadQueue()
 	task.spawn(function() InvokeCommF(table.unpack(args)) end)
 	return true
@@ -1905,7 +1813,6 @@ end
 
 local function TeleportToJobId(jobId, labelText)
 	if type(jobId) ~= "string" or jobId == "" or tried[jobId] then return false end
-	SaveConfig()
 	SyncAutoLoadQueue()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
@@ -1930,7 +1837,6 @@ local function HopToServer(targetName, immediate)
 	if immediate then hopAttemptedThisServer, hopInFlight, busy = false, false, false; hopGeneration = hopGeneration + 1 end
 	if hopInFlight or busy then return false end
 	if CheckBossSeaMismatch(targetName, immediate) then return false end
-	SaveConfig()
 	SyncAutoLoadQueue()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
@@ -2055,7 +1961,6 @@ local function HopEliteBrowser()
 			for id, info in pairs(list) do
 				if id ~= game.JobId and not tried[id] and type(info) == "table" and (info.Count or 12) < 11 then
 					tried[id] = true; SetHopNotice("Hop -> " .. string.sub(id, 1, 8), 8)
-					SaveConfig()
 					SyncAutoLoadQueue()
 					pcall(function() browser:InvokeServer("teleport", id) end); task.wait(8)
 				end
@@ -2121,7 +2026,6 @@ local function HopToIndraTushita()
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
 				SetHopNotice("Hop rip_indra", 8)
-				SaveConfig()
 				SyncAutoLoadQueue()
 				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(8)
 			end
@@ -2198,62 +2102,68 @@ local function FormatHMS(sec)
 	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
 end
 
-local FLUENT_SOURCES = {
-	"https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua",
-	"https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Fluent.lua",
-	"https://raw.githubusercontent.com/dawid-scripts/Fluent/master/main.lua",
+local FLUENT_RENEWED_SOURCES = {
+	"https://github.com/ActualMasterOogway/Fluent-Renewed/releases/latest/download/Fluent.luau",
+	"https://raw.githubusercontent.com/ActualMasterOogway/Fluent-Renewed/master/Fluent.luau",
 }
 
-local function FetchFluentLibrary()
-	for _, url in ipairs(FLUENT_SOURCES) do
+local function FetchFluentRenewed()
+	for _, url in ipairs(FLUENT_RENEWED_SOURCES) do
 		local raw = HttpGetSafe(url)
 		if raw and #raw > 500 then
 			local okLoad, lib = pcall(function() return loadstring(raw)() end)
 			if okLoad and type(lib) == "table" and type(lib.CreateWindow) == "function" then return lib end
-			if not okLoad then warn("[tawxm] Fluent load error:", lib) end
+			if not okLoad then warn("[tawxm] Fluent Renewed load error:", lib) end
 		end
 	end
 	return nil
 end
 
-local function SafeAddTab(win, title, icon)
-	local ok, tab = pcall(function() return win:AddTab({ Title = title, Icon = icon }) end)
+local function SafeCreateTab(win, title, icon)
+	local ok, tab = pcall(function() return win:CreateTab({ Title = title, Icon = icon }) end)
 	if ok and tab then return tab end
-	return win:AddTab({ Title = title })
+	return win:CreateTab({ Title = title })
 end
 
-local Fluent = FetchFluentLibrary()
-if Fluent then
+local function SafeSetPara(para, txt)
+	if not para then return end
+	if para.SetValue then pcall(function() para:SetValue(txt) end)
+	elseif para.SetDesc then pcall(function() para:SetDesc(txt) end)
+	elseif para.SetContent then pcall(function() para:SetContent(txt) end) end
+end
+
+local Library = FetchFluentRenewed()
+if Library then
 	local okWin, win = pcall(function()
-		return Fluent:CreateWindow({
-			Title = "tawxm", SubTitle = "NgThanhTam", TabWidth = 100,
-			Size = UDim2.fromOffset(455, 305), Acrylic = false, Theme = "Dark",
-			MinimizeKey = Enum.KeyCode.LeftControl,
+		return Library:CreateWindow({
+			Title = "tawxm",
+			SubTitle = "NgThanhTam",
+			TabWidth = 140,
+			Size = UDim2.fromOffset(580, 380),
+			Resize = true,
+			MinSize = Vector2.new(470, 320),
+			Acrylic = false,
+			Theme = "Dark",
+			MinimizeKey = Enum.KeyCode.RightControl,
 		})
 	end)
 	if okWin and win then
 		FluentWindow = win
 		local Tabs = {
-			Status = SafeAddTab(win, "Server Status", "activity"),
-			Hop = SafeAddTab(win, "Auto Hop", "compass"),
-			ManualHop = SafeAddTab(win, "Manual Hop", "search"),
-			Farm = SafeAddTab(win, "Farm", "swords"),
-			ESP = SafeAddTab(win, "ESP", "eye"),
-			Setting = SafeAddTab(win, "Setting", "settings"),
+			Status = SafeCreateTab(win, "Server Status", "activity"),
+			Hop = SafeCreateTab(win, "Auto Hop", "compass"),
+			ManualHop = SafeCreateTab(win, "Manual Hop", "search"),
+			Farm = SafeCreateTab(win, "Farm", "swords"),
+			ESP = SafeCreateTab(win, "ESP", "eye"),
+			Setting = SafeCreateTab(win, "Setting", "settings"),
 		}
 
-		local MoonPara = Tabs.Status:AddParagraph({ Title = "Moon", Content = "0%" })
-		local TimePara = Tabs.Status:AddParagraph({ Title = "Server Uptime", Content = "00:00:00" })
-		local KeyChalicePara = Tabs.Status:AddParagraph({ Title = "Fist / Chalice Prediction", Content = "04:00:00" })
-		local RaidPara = Tabs.Status:AddParagraph({ Title = "Raid Castle", Content = "None" })
-		local CakeMobPara = Tabs.Status:AddParagraph({ Title = "Cake Prince Spawner", Content = "Unknown" })
-		local PlayersPara = Tabs.Status:AddParagraph({ Title = "Players", Content = tostring(#Players:GetPlayers()) .. "/12" })
-
-		local function SafeSetPara(para, txt)
-			if not para then return end
-			if para.SetDesc then pcall(function() para:SetDesc(txt) end)
-			elseif para.SetContent then pcall(function() para:SetContent(txt) end) end
-		end
+		local MoonPara = Tabs.Status:CreateParagraph("MoonPara", { Title = "Moon", Content = "0%" })
+		local TimePara = Tabs.Status:CreateParagraph("TimePara", { Title = "Server Uptime", Content = "00:00:00" })
+		local KeyChalicePara = Tabs.Status:CreateParagraph("KeyChalicePara", { Title = "Fist / Chalice Prediction", Content = "04:00:00" })
+		local RaidPara = Tabs.Status:CreateParagraph("RaidPara", { Title = "Raid Castle", Content = "None" })
+		local CakeMobPara = Tabs.Status:CreateParagraph("CakeMobPara", { Title = "Cake Prince Spawner", Content = "Unknown" })
+		local PlayersPara = Tabs.Status:CreateParagraph("PlayersPara", { Title = "Players", Content = tostring(#Players:GetPlayers()) .. "/12" })
 
 		UpdateServerStatusTab = function()
 			local up = GetServerUptimeSec()
@@ -2270,19 +2180,19 @@ if Fluent then
 		Players.PlayerAdded:Connect(UpdateServerStatusTab)
 		Players.PlayerRemoving:Connect(UpdateServerStatusTab)
 
-		Tabs.Hop:AddDropdown("HopTarget", {
+		Tabs.Hop:CreateDropdown("HopTarget", {
 			Title = "Hop Target", Values = HopTargets, Multi = false, Default = Config.HopTarget,
 			Callback = function(v)
 				Config.HopTarget = v
 				lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
-				checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0; SaveConfig()
+				checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0
 			end,
 		})
-		UI_Toggles.AutoHop = Tabs.Hop:AddToggle("AutoHop", {
+		UI_Toggles.AutoHop = Tabs.Hop:CreateToggle("AutoHop", {
 			Title = "Auto Hop", Default = Config.AutoHop,
 			Callback = function(v)
 				Config.AutoHop = (v == true); checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
-				SetTopBarWorking(Config.AutoHop or hopInFlight); SaveConfig()
+				SetTopBarWorking(Config.AutoHop or hopInFlight)
 				if Config.AutoHop then
 					CheckBossSeaMismatch(Config.HopTarget, false)
 					task.spawn(function() HopToServer(Config.HopTarget, true) end)
@@ -2308,10 +2218,10 @@ if Fluent then
 				if ServerDropdown.SetValue and selectedManualLabel then pcall(function() ServerDropdown:SetValue(selectedManualLabel) end) end
 			end
 		end
-		Tabs.ManualHop:AddDropdown("ManualTarget", { Title = "Target", Values = HopTargets, Multi = false, Default = Config.ManualTarget, Callback = function(v) Config.ManualTarget = v; SaveConfig() end })
-		ServerDropdown = Tabs.ManualHop:AddDropdown("ManualServer", { Title = "Server", Values = { "Press Refresh Server" }, Multi = false, Default = "Press Refresh Server", Callback = function(v) selectedManualLabel = v end })
-		Tabs.ManualHop:AddButton({ Title = "Refresh Server", Callback = function() task.spawn(function() RefreshManualServers(Config.ManualTarget) end) end })
-		Tabs.ManualHop:AddButton({
+		Tabs.ManualHop:CreateDropdown("ManualTarget", { Title = "Target", Values = HopTargets, Multi = false, Default = Config.ManualTarget, Callback = function(v) Config.ManualTarget = v end })
+		ServerDropdown = Tabs.ManualHop:CreateDropdown("ManualServer", { Title = "Server", Values = { "Press Refresh Server" }, Multi = false, Default = "Press Refresh Server", Callback = function(v) selectedManualLabel = v end })
+		Tabs.ManualHop:CreateButton({ Title = "Refresh Server", Callback = function() task.spawn(function() RefreshManualServers(Config.ManualTarget) end) end })
+		Tabs.ManualHop:CreateButton({
 			Title = "Hop to Server",
 			Callback = function()
 				task.spawn(function()
@@ -2322,85 +2232,63 @@ if Fluent then
 			end,
 		})
 
-		local SecFarm = Tabs.Farm:AddSection("Farm")
-		UI_Toggles.AutoFarmTarget = SecFarm:AddToggle("AutoFarmTarget", {
+		UI_Toggles.AutoFarmTarget = Tabs.Farm:CreateToggle("AutoFarmTarget", {
 			Title = "Auto Farm Target", Default = Config.AutoFarmTarget,
 			Callback = function(v)
 				Config.AutoFarmTarget = (v == true)
 				if not Config.AutoFarmTarget then lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0 end
-				SaveConfig()
 			end,
 		})
-		UI_Toggles.AutoPirate = SecFarm:AddToggle("AutoPirate", {
+		UI_Toggles.AutoPirate = Tabs.Farm:CreateToggle("AutoPirate", {
 			Title = "Auto raid pirage (Hop)", Default = Config.AutoPirate,
-			Callback = function(v) Config.AutoPirate = (v == true); lastRaidHopAt = 0; SaveConfig() end,
+			Callback = function(v) Config.AutoPirate = (v == true); lastRaidHopAt = 0 end,
 		})
-
-		local SecIsland = Tabs.Farm:AddSection("Island")
-		UI_Toggles.TweenToMirage = SecIsland:AddToggle("TweenToMirage", { Title = "Tween to mirage island", Default = Config.TweenToMirage, Callback = function(v) Config.TweenToMirage = (v == true); SaveConfig() end })
-		UI_Toggles.AutoPullLever = SecIsland:AddToggle("AutoPullLever", {
+		UI_Toggles.TweenToMirage = Tabs.Farm:CreateToggle("TweenToMirage", { Title = "Tween to mirage island", Default = Config.TweenToMirage, Callback = function(v) Config.TweenToMirage = (v == true) end })
+		UI_Toggles.AutoPullLever = Tabs.Farm:CreateToggle("AutoPullLever", {
 			Title = "Auto Pull Lever", Default = Config.AutoPullLever,
 			Callback = function(v)
 				Config.AutoPullLever = (v == true)
-				leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false; SaveConfig()
+				leverState.checkedAt = 0; leverState.lastMirageCheck = 0; leverState.v3Fired = false; leverState.forceFirstPersonDone = false
 			end,
 		})
+		UI_Toggles.AutoYamaHop = Tabs.Farm:CreateToggle("AutoYamaHop", { Title = "Auto Yama Sea 3", Default = Config.AutoYamaHop, Callback = function(v) Config.AutoYamaHop = (v == true); if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end end })
+		UI_Toggles.AutoTushitaHop = Tabs.Farm:CreateToggle("AutoTushitaHop", { Title = "Auto Tushita Sea 3", Default = Config.AutoTushitaHop, Callback = function(v) Config.AutoTushitaHop = (v == true); if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end end })
+		Tabs.Farm:CreateDropdown("SelectedHakiColor", { Title = "Haki Color", Values = HakiColorOptions, Multi = false, Default = Config.SelectedHakiColor, Callback = function(v) Config.SelectedHakiColor = v; lastDealerCheck = 0 end })
+		UI_Toggles.AutoBuyHakiColor = Tabs.Farm:CreateToggle("AutoBuyHakiColor", { Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor, Callback = function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0 end })
+		Tabs.Farm:CreateButton({ Title = "Fly Barista & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
 
-		local SecItems = Tabs.Farm:AddSection("Items")
-		UI_Toggles.AutoYamaHop = SecItems:AddToggle("AutoYamaHop", { Title = "Auto Yama Sea 3", Default = Config.AutoYamaHop, Callback = function(v) Config.AutoYamaHop = (v == true); SaveConfig(); if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end end })
-		UI_Toggles.AutoTushitaHop = SecItems:AddToggle("AutoTushitaHop", { Title = "Auto Tushita Sea 3", Default = Config.AutoTushitaHop, Callback = function(v) Config.AutoTushitaHop = (v == true); SaveConfig(); if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end end })
+		UI_Toggles.EspPlayers = Tabs.ESP:CreateToggle("EspPlayers", { Title = "Player ESP", Default = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); RefreshESP() end })
+		UI_Toggles.EspBosses = Tabs.ESP:CreateToggle("EspBosses", { Title = "Boss ESP", Default = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); RefreshESP() end })
+		UI_Toggles.EspMirageGear = Tabs.ESP:CreateToggle("EspMirageGear", { Title = "Mirage & Gear ESP", Default = Config.EspMirageGear, Callback = function(v) Config.EspMirageGear = (v == true); RefreshESP() end })
 
-		local SecHaki = Tabs.Farm:AddSection("Buy Haki Color")
-		SecHaki:AddDropdown("SelectedHakiColor", { Title = "Haki Color", Values = HakiColorOptions, Multi = false, Default = Config.SelectedHakiColor, Callback = function(v) Config.SelectedHakiColor = v; lastDealerCheck = 0; SaveConfig() end })
-		UI_Toggles.AutoBuyHakiColor = SecHaki:AddToggle("AutoBuyHakiColor", { Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor, Callback = function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0; SaveConfig() end })
-		SecHaki:AddButton({ Title = "Fly Barista & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
-
-		local SecEsp = Tabs.ESP:AddSection("ESP")
-		UI_Toggles.EspPlayers = SecEsp:AddToggle("EspPlayers", { Title = "Player ESP", Default = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); SaveConfig(); RefreshESP() end })
-		UI_Toggles.EspBosses = SecEsp:AddToggle("EspBosses", { Title = "Boss ESP", Default = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); SaveConfig(); RefreshESP() end })
-		UI_Toggles.EspMirageGear = SecEsp:AddToggle("EspMirageGear", { Title = "Mirage & Gear ESP", Default = Config.EspMirageGear, Callback = function(v) Config.EspMirageGear = (v == true); SaveConfig(); RefreshESP() end })
-
-		local SecSetting = Tabs.Setting:AddSection("Travel & Combat")
-		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
-		UI_Toggles.UseIslandPortals = SecSetting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end })
-		UI_Toggles.UseBoatForSeaEvent = SecSetting:AddToggle("UseBoatForSeaEvent", { Title = "Use boat when tween to sea event island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); SaveConfig() end })
-		UI_Toggles.WalkOnWater = SecSetting:AddToggle("WalkOnWater", {
+		UI_Toggles.AutoLoadScript = Tabs.Setting:CreateToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SyncAutoLoadQueue() end })
+		UI_Toggles.UseIslandPortals = Tabs.Setting:CreateToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true) end })
+		UI_Toggles.UseBoatForSeaEvent = Tabs.Setting:CreateToggle("UseBoatForSeaEvent", { Title = "Use boat when tween to sea event island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true) end })
+		UI_Toggles.WalkOnWater = Tabs.Setting:CreateToggle("WalkOnWater", {
 			Title = "Walk on Water", Default = Config.WalkOnWater,
 			Callback = function(v)
 				Config.WalkOnWater = (v == true)
-				SaveConfig()
 				if not Config.WalkOnWater and waterWalkPart then waterWalkPart.Position = Vector3.new(0, -5000, 0) end
 			end,
 		})
-		UI_Toggles.FastAttack = SecSetting:AddToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
-		UI_Toggles.AutoEquipWhenFarming = SecSetting:AddToggle("AutoEquipWhenFarming", { Title = "Auto Equip When Farming", Default = Config.AutoEquipWhenFarming, Callback = function(v) Config.AutoEquipWhenFarming = (v == true); SaveConfig(); SyncAttackEngineConfig() end })
-		UI_Toggles.DoubleDamage = SecSetting:AddToggle("DoubleDamage", { Title = "Double Damage Melee+Fruit", Default = Config.DoubleDamage, Callback = function(v) Config.DoubleDamage = (v == true); SaveConfig() end })
-		SecSetting:AddDropdown("WeaponType", { Title = "Weapon", Values = { "Melee", "Sword", "Gun", "Fruit" }, Multi = false, Default = Config.WeaponType, Callback = function(v) Config.WeaponType = v; SaveConfig(); SyncAttackEngineConfig() end })
-		SecSetting:AddSlider("GlideSpeed", { Title = "Glide Speed", Min = 60, Max = 250, Default = Config.GlideSpeed, Rounding = 0, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed; SaveConfig() end })
-		SecSetting:AddSlider("Range", { Title = "Attack Range", Min = 50, Max = 260, Default = Config.Range, Rounding = 0, Callback = function(v) Config.Range = tonumber(v) or Config.Range; SaveConfig(); SyncAttackEngineConfig() end })
-		SecSetting:AddButton({ Title = "Scan Attack Remotes", Callback = function() AttackEngine.ScanRemotes(true); SetTopBarStatus("Rescanned", 4) end })
+		UI_Toggles.FastAttack = Tabs.Setting:CreateToggle("FastAttack", { Title = "Fast Attack", Default = Config.FastAttack, Callback = function(v) Config.FastAttack = (v == true); SyncAttackEngineConfig() end })
+		UI_Toggles.AutoEquipWhenFarming = Tabs.Setting:CreateToggle("AutoEquipWhenFarming", { Title = "Auto Equip When Farming", Default = Config.AutoEquipWhenFarming, Callback = function(v) Config.AutoEquipWhenFarming = (v == true); SyncAttackEngineConfig() end })
+		UI_Toggles.DoubleDamage = Tabs.Setting:CreateToggle("DoubleDamage", { Title = "Double Damage Melee+Fruit", Default = Config.DoubleDamage, Callback = function(v) Config.DoubleDamage = (v == true) end })
+		Tabs.Setting:CreateDropdown("WeaponType", { Title = "Weapon", Values = { "Melee", "Sword", "Gun", "Fruit" }, Multi = false, Default = Config.WeaponType, Callback = function(v) Config.WeaponType = v; SyncAttackEngineConfig() end })
+		Tabs.Setting:CreateSlider("GlideSpeed", { Title = "Glide Speed", Min = 60, Max = 250, Default = Config.GlideSpeed, Rounding = 0, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed end })
+		Tabs.Setting:CreateSlider("Range", { Title = "Attack Range", Min = 50, Max = 260, Default = Config.Range, Rounding = 0, Callback = function(v) Config.Range = tonumber(v) or Config.Range; SyncAttackEngineConfig() end })
+		Tabs.Setting:CreateButton({ Title = "Scan Attack Remotes", Callback = function() AttackEngine.ScanRemotes(true); SetTopBarStatus("Rescanned", 4) end })
 
 		pcall(function() win:SelectTab(1) end)
 	end
 end
 
 SyncAutoLoadQueue()
-if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end
-if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end
-if Config.AutoHop then
-	SetTopBarWorking(true)
-	task.spawn(function()
-		task.wait(2.5)
-		if Config.AutoHop and envStore.__TAWXM_GEN__ == MY_SCRIPT_GEN then
-			CheckBossSeaMismatch(Config.HopTarget, false)
-			HopToServer(Config.HopTarget, true)
-		end
-	end)
-end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if not gameProcessed and input.KeyCode == Enum.KeyCode.LeftControl and FluentWindow and FluentWindow.Minimize then
-		pcall(function() FluentWindow:Minimize() end)
+	if not gameProcessed and input.KeyCode == Enum.KeyCode.RightControl and FluentWindow then
+		if type(FluentWindow.Minimize) == "function" then pcall(function() FluentWindow:Minimize() end)
+		elseif type(FluentWindow.Toggle) == "function" then pcall(function() FluentWindow:Toggle() end) end
 	end
 end)
 
