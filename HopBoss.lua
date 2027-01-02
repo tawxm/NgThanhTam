@@ -107,9 +107,9 @@ local PORTAL_ROUTES = {
 	["SeaCastle->Hydra"]     = { Name = "SeaToHydra",   DestIsland = "Hydra",     GateKey = "SeaToHydra",   DestKey = "HydraToSea" },
 	["Hydra->SeaCastle"]     = { Name = "HydraToSea",   DestIsland = "SeaCastle", GateKey = "HydraToSea",   DestKey = "SeaToHydra" },
 	["SeaCastle->Mansion"]   = { Name = "SeaToMansion", DestIsland = "Mansion",   GateKey = "SeaToMansion", DestKey = "MansionToSea" },
-	["Mansion->SeaCastle"]   = { Name = "MansionToSea", DestIsland = "SeaCastle", GateKey = "MansionToSea", DestKey = "SeaToMansion" },
+	["Mansion->SeaCastle"]   = { Name = "MansionToSea", DestIsland = "SeaCastle", GateKey = "MansionToSea", DestKey = "MansionToSea" },
 	["SeaCastle->Tiki"]      = { Name = "SeaToTiki",    DestIsland = "Tiki",      GateKey = "SeaToTiki",    DestKey = "TikiToSea" },
-	["Tiki->SeaCastle"]      = { Name = "TikiToSea",    DestIsland = "SeaCastle", GateKey = "TikiToSea",    DestKey = "SeaToTiki" },
+	["Tiki->SeaCastle"]      = { Name = "TikiToSea",    DestIsland = "SeaCastle", GateKey = "TikiToSea",    DestKey = "TikiToSea" },
 	["GreatTree->SeaCastle"] = { Name = "HydraToSea",   DestIsland = "SeaCastle", GateKey = "HydraToSea",   DestKey = "SeaToHydra" },
 	["Port->SeaCastle"]      = { Name = "HydraToSea",   DestIsland = "SeaCastle", GateKey = "HydraToSea",   DestKey = "SeaToHydra" },
 }
@@ -235,8 +235,6 @@ local function DestroyOldUI()
 					or obj.Name == "AutoThuyen"
 					or obj.Name == "TawxmFallbackUI"
 					or tostring(obj:GetAttribute("TawxmUI")) == "1"
-					or string.lower(obj.Name):find("scriptnow", 1, true)
-					or string.lower(obj.Name):find("sn_toggle", 1, true)
 				) then
 					pcall(function() obj:Destroy() end)
 				end
@@ -422,6 +420,7 @@ BossTargets["rip_indra"] = true; BossSeaMap["rip_indra"] = "Sea 3"
 
 local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelDressrosa" }, ["Sea 3"] = { "TravelZou" } }
 
+local SN = nil
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
 local ToggleWindowUI = function() end
@@ -457,13 +456,22 @@ local function SetActionBar(kind, detail)
 end
 
 local NoticeThrottle = { lastKey = "", lastAt = 0 }
-local function PushUINotice(title, content, _, colorName)
+local function PushUINotice(title, content, duration, colorName)
 	local msg = tostring(content or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if msg == "" then return end
 	local key = tostring(title or "tawxm") .. "|" .. msg:gsub("%d+", "#")
 	local now = os.clock()
 	if key == NoticeThrottle.lastKey and (now - NoticeThrottle.lastAt) < 2.2 then return end
 	NoticeThrottle.lastKey, NoticeThrottle.lastAt = key, now
+	if SN and type(SN.Notify) == "function" then
+		pcall(function()
+			SN:Notify({
+				Title = tostring(title or "tawxm"),
+				Content = msg,
+				Duration = tonumber(duration) or NOTICE_TTL,
+			})
+		end)
+	end
 	local col = colorName
 	if not col then
 		local t = string.lower(tostring(title or ""))
@@ -1363,9 +1371,6 @@ do
 end
 AttackEngine.Start()
 
--- =========================================================
--- BOAT NAV & INVENTORY (MarineGuard removed)
--- =========================================================
 local BoatNav = { lastAngle = 0, dropped = {}, running = false, throttle = 0, steer = 0, override = false, activeLabel = "Mirage Island" }
 
 local function GetOwnedBoats()
@@ -2072,9 +2077,6 @@ local function StepAutoPullLever(dt)
 	end
 end
 
--- =========================================================
--- SEA EVENT ISLAND ESP
--- =========================================================
 local espFolder = Instance.new("Folder"); espFolder.Name = "TawxmESP"
 pcall(function() espFolder.Parent = Core.GetGuiParent() end)
 local espObjects = {}
@@ -2163,9 +2165,6 @@ end)
 
 task.spawn(function() while Core.Alive() do task.wait(0.25); pcall(RefreshESP) end end)
 
--- =========================================================
--- TOP BAR & TOGGLE BUTTON
--- =========================================================
 local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
 do
@@ -2262,46 +2261,8 @@ SetTopBarText = function(txt)
 	UpdatePillWidthByText(s)
 end
 
--- =========================================================
--- SCRIPTNOW UI
--- =========================================================
-local function LoadRemoteLua(url)
-	local raw = Core.HttpGet(url)
-	if not raw or raw == "" then return nil end
-	local fn = loadstring(raw)
-	if not fn then return nil end
-	local ok, res = pcall(fn)
-	return ok and res or nil
-end
+SN = loadstring(game:HttpGet("https://scriptnow.net/ui/v1.luau"))()
 
-local function HideBuiltinScriptNowToggle()
-	pcall(function()
-		for _, root in ipairs(Core.GetGuiRoots()) do
-			for _, obj in ipairs(root:GetDescendants()) do
-				if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and obj.Name ~= "TawxmFallbackUI" then
-					local n = string.lower(obj.Name)
-					if n:find("toggle", 1, true) and (n:find("scriptnow", 1, true) or n:find("sn", 1, true) or n:find("ui", 1, true)) then
-						obj.Enabled = false; obj:Destroy()
-					end
-				elseif obj:IsA("GuiButton") then
-					local gui = obj:FindFirstAncestorOfClass("ScreenGui")
-					if gui and gui.Name ~= "TawxmTopBar" and gui.Name ~= "TawxmFallbackUI" and gui.Name ~= "TawxmESP" then
-						local txt = string.lower(tostring((obj:IsA("TextButton") and obj.Text) or ""))
-						local n = string.lower(obj.Name)
-						local isScriptNowBtn = (txt == "scriptnow" or txt:find("scriptnow", 1, true) or n:find("scriptnow", 1, true) or n:find("sn_toggle", 1, true))
-						local isSmallCornerBtn = (obj.AbsoluteSize.X <= 120 and obj.AbsoluteSize.Y <= 72) and (n:find("toggle", 1, true) or n:find("open", 1, true) or n:find("minimize", 1, true))
-						if isScriptNowBtn or isSmallCornerBtn then
-							obj.Visible = false
-							pcall(function() obj:Destroy() end)
-						end
-					end
-				end
-			end
-		end
-	end)
-end
-
-local SN = LoadRemoteLua("https://scriptnow.net/ui/v1.luau")
 local serverAlive = true
 local Window, fallbackFrame = nil, nil
 local statusLabels = {}
@@ -2318,28 +2279,22 @@ end
 if SN and type(SN.CreateWindow) == "function" then
 	local okWin, win = pcall(function()
 		return SN:CreateWindow({
-			Title = "tawxm", Subtitle = "NgThanhTam", ToggleKey = Enum.KeyCode.RightShift,
-			Size = UDim2.fromOffset(470, 360), Theme = "Dark", Accent = Color3.fromRGB(79, 140, 255),
-			ConfigFolder = "tawxm_HopBoss_" .. tostring(LocalPlayer.UserId), AutoSave = false, ShowToggleButton = false,
+			Title = "tawxm",
+			Subtitle = "NgThanhTam",
+			ToggleKey = Enum.KeyCode.RightShift,
+			Size = UDim2.fromOffset(470, 360),
+			Theme = "Dark",
+			Accent = Color3.fromRGB(79, 140, 255),
+			ConfigFolder = "tawxm_HopBoss_" .. tostring(LocalPlayer.UserId),
+			AutoSave = true,
 			OnClose = function() serverAlive = false end,
 		})
 	end)
 	if okWin and win then
-		Window = win; envStore.__TAWXM_SN_WINDOW__ = Window
-		pcall(function() if type(Window.SetToggleButtonVisible) == "function" then Window:SetToggleButtonVisible(false) end end)
-		pcall(function() if type(SN.SetToggleVisible) == "function" then SN:SetToggleVisible(false) end end)
+		Window = win
+		envStore.__TAWXM_SN_WINDOW__ = Window
 	end
 end
-
-task.delay(0.3, HideBuiltinScriptNowToggle)
-task.delay(1.2, HideBuiltinScriptNowToggle)
-task.spawn(function()
-	for _ = 1, 15 do
-		if not Core.Alive() then break end
-		HideBuiltinScriptNowToggle()
-		task.wait(1)
-	end
-end)
 
 local gateUnlockLbl = nil
 local gateCheckLabels = {}
@@ -2571,6 +2526,9 @@ if Window then
 	UI_Controls.WeaponType = secSet:CreateDropdown({ Name = "Weapon", Options = { "Melee", "Sword", "Gun", "Fruit" }, Default = Config.WeaponType, Flag = "WeaponType", Callback = function(v) Config.WeaponType = tostring(v or Config.WeaponType); Core.MarkConfigDirty(false) end })
 	secSet:CreateSlider({ Name = "Attack Range", Min = 50, Max = 260, Default = Config.Range, Step = 5, Suffix = " studs", Flag = "Range", Callback = function(n) Config.Range = tonumber(n) or Config.Range; Core.MarkConfigDirty(false) end })
 
+	pcall(function() TabSet:CreateSettingsSection() end)
+	pcall(function() TabSet:CreateConfigSection() end)
+
 	task.spawn(function()
 		local green, grey = Color3.fromRGB(80, 220, 120), Color3.fromRGB(160, 160, 160)
 		local function fmt(t)
@@ -2694,7 +2652,6 @@ if Window then
 
 	if type(Window.LoadConfig) == "function" then
 		pcall(function() Window:LoadConfig() end)
-		task.delay(0.2, HideBuiltinScriptNowToggle)
 	end
 else
 	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false
@@ -2706,10 +2663,7 @@ end
 ToggleWindowUI = function()
 	if fallbackFrame then fallbackFrame.Visible = not fallbackFrame.Visible; return end
 	if Window and type(Window.Toggle) == "function" then
-		if pcall(function() Window:Toggle() end) then
-			task.delay(0.05, HideBuiltinScriptNowToggle)
-			return
-		end
+		pcall(function() Window:Toggle() end)
 	end
 end
 
