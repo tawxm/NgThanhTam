@@ -21,7 +21,10 @@ envStore.__TAWXM_GEN__ = (tonumber(envStore.__TAWXM_GEN__) or 0) + 1
 local MY_GEN = envStore.__TAWXM_GEN__
 envStore.__TAWXM_HOPBOSS_ACTIVE_JOB__ = game.JobId
 envStore.__TAWXM_RUNNING__ = true
-envStore.ConfirmLuna = true -- hides Luna's deprecation notice
+envStore.ConfirmLuna = true
+if type(getgenv) == "function" then
+	pcall(function() getgenv().ConfirmLuna = true end)
+end
 
 local DEFAULT_AUTOLOAD_SCRIPT = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/tawxm/NgThanhTam/refs/heads/main/HopBoss.lua"))()'
 local TOGGLE_BUTTON_TEXTURE = "rbxassetid://121360214592634"
@@ -137,18 +140,28 @@ local Config = {
 	EspMirageGear = false,
 }
 
-pcall(function()
-	local pg = LocalPlayer:FindFirstChild("PlayerGui")
-	if pg then
-		for _, name in ipairs({ "TawxmTopBar", "TawxmESP", "AutoThuyen" }) do
-			local old = pg:FindFirstChild(name)
-			if old then old:Destroy() end
-		end
+local function GetGuiParent()
+	local ok, g = pcall(function() return gethui and gethui() end)
+	if ok and typeof(g) == "Instance" then return g end
+	local ok2, cg = pcall(function() return CoreGui end)
+	if ok2 and typeof(cg) == "Instance" then
+		local testOk = pcall(function()
+			local f = Instance.new("Folder")
+			f.Parent = cg
+			f:Destroy()
+		end)
+		if testOk then return cg end
 	end
-	if CoreGui then
-		for _, name in ipairs({ "TawxmTopBar", "TawxmESP", "AutoThuyen" }) do
-			local old = CoreGui:FindFirstChild(name)
-			if old then old:Destroy() end
+	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+end
+
+pcall(function()
+	for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
+		if typeof(root) == "Instance" then
+			for _, name in ipairs({ "TawxmTopBar", "TawxmESP", "AutoThuyen", "TawxmFallbackUI" }) do
+				local old = root:FindFirstChild(name)
+				if old then pcall(function() old:Destroy() end) end
+			end
 		end
 	end
 end)
@@ -1155,7 +1168,7 @@ end
 local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
 do
-	local parentGui = LocalPlayer:WaitForChild("PlayerGui", 10) or CoreGui
+	local parentGui = GetGuiParent()
 	local sg = Instance.new("ScreenGui")
 	sg.Name = "TawxmTopBar"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true; sg.DisplayOrder = 999
 	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; sg.Parent = parentGui
@@ -1802,7 +1815,7 @@ end
 
 local espFolder = Instance.new("Folder")
 espFolder.Name = "TawxmESP"
-espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui", 10) or CoreGui
+espFolder.Parent = GetGuiParent()
 local espObjects = {}
 
 local function ClearESP()
@@ -2250,27 +2263,43 @@ local function FormatHMS(sec)
 	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
 end
 
--- Luna UI
-local Luna = loadstring(game:HttpGet("https://cdn.rblxscripts.net/ui-libraries/luna/621c6e442cfc6fe6.lua"))()
+-- Luna UI (with retry + fallback window if CDN fails)
+local function LoadLunaLibrary()
+	local url = "https://cdn.rblxscripts.net/ui-libraries/luna/621c6e442cfc6fe6.lua"
+	for attempt = 1, 3 do
+		local raw = HttpGetSafe(url)
+		if raw and raw ~= "" then
+			local fn, loadErr = loadstring(raw)
+			if fn then
+				local ok, lib = pcall(fn)
+				if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
+					return lib
+				end
+			else
+				warn("[tawxm luna compile]", loadErr)
+			end
+		end
+		task.wait(0.6)
+	end
+	return nil
+end
 
-local Window = Luna:CreateWindow({
-	Name = "tawxm",
-	Subtitle = "NgThanhTam",
-	LoadingEnabled = false,
-	KeySystem = false,
-})
+local statusLabels = {}
+local Luna = LoadLunaLibrary()
+local Window = nil
+local fallbackFrame = nil
 
-Window:CreateHomeTab()
-
-local Tabs = {
-	Status = Window:CreateTab({ Name = "Server Status", Icon = "assessment", ImageSource = "Material", ShowTitle = true }),
-	Hop = Window:CreateTab({ Name = "Auto Hop", Icon = "explore", ImageSource = "Material", ShowTitle = true }),
-	ManualHop = Window:CreateTab({ Name = "Manual Hop", Icon = "search", ImageSource = "Material", ShowTitle = true }),
-	Farm = Window:CreateTab({ Name = "Farm", Icon = "home", ImageSource = "Material", ShowTitle = true }),
-	ESP = Window:CreateTab({ Name = "ESP", Icon = "visibility", ImageSource = "Material", ShowTitle = true }),
-	Webhook = Window:CreateTab({ Name = "Webhook", Icon = "notifications", ImageSource = "Material", ShowTitle = true }),
-	Setting = Window:CreateTab({ Name = "Settings", Icon = "settings", ImageSource = "Material", ShowTitle = true }),
-}
+if Luna then
+	local okWin, win = pcall(function()
+		return Luna:CreateWindow({
+			Name = "tawxm",
+			Subtitle = "NgThanhTam",
+			LoadingEnabled = false,
+			KeySystem = false,
+		})
+	end)
+	if okWin and win then Window = win end
+end
 
 local function SafeCreateParagraph(tab, title, content)
 	if tab.CreateParagraph then
@@ -2293,185 +2322,267 @@ local function SetParagraphText(para, title, content)
 	if para.SetContent then pcall(function() para:SetContent(content) end) end
 end
 
-local statusLabels = {
-	Moon = { title = "Moon", para = SafeCreateParagraph(Tabs.Status, "Moon", "0%") },
-	Time = { title = "Server Uptime", para = SafeCreateParagraph(Tabs.Status, "Server Uptime", "00:00:00") },
-	Chalice = { title = "Fist / Chalice Prediction", para = SafeCreateParagraph(Tabs.Status, "Fist / Chalice Prediction", "04:00:00") },
-	Raid = { title = "Raid Castle", para = SafeCreateParagraph(Tabs.Status, "Raid Castle", "Checking...") },
-	Cake = { title = "Cake Prince Spawner", para = SafeCreateParagraph(Tabs.Status, "Cake Prince Spawner", "Checking...") },
-	Players = { title = "Players", para = SafeCreateParagraph(Tabs.Status, "Players", tostring(#Players:GetPlayers()) .. "/12") },
-}
+local function SafeToggle(tab, key, name, curVal, cb)
+	if not tab or not tab.CreateToggle then return nil end
+	local ok, ctrl = pcall(function()
+		return tab:CreateToggle({
+			Name = name,
+			CurrentValue = curVal,
+			Callback = cb,
+		}, key)
+	end)
+	if ok and ctrl then return ctrl end
+	local ok2, ctrl2 = pcall(function()
+		return tab:CreateToggle({ Name = name, CurrentValue = curVal, Callback = cb })
+	end)
+	return ok2 and ctrl2 or nil
+end
 
-Tabs.Hop:CreateSection("Auto Hop")
-Tabs.Hop:CreateDropdown({
-	Name = "Hop Target",
-	Options = HopTargets,
-	CurrentOption = Config.HopTarget,
-	MultipleOptions = false,
-	Callback = function(v)
-		local val = type(v) == "table" and v[1] or v
-		Config.HopTarget = tostring(val or Config.HopTarget); MarkConfigDirty(false)
-		lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
-		checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0
-	end,
-}, "HopTarget")
-UI_Toggles.AutoHop = Tabs.Hop:CreateToggle({
-	Name = "Auto Hop",
-	CurrentValue = Config.AutoHop,
-	Callback = function(v)
-		Config.AutoHop = (v == true); checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
-		MarkConfigDirty(false); SetTopBarWorking(Config.AutoHop or hopInFlight)
-		if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
-	end,
-}, "AutoHop")
+local function SafeDropdown(tab, key, name, opts, curOpt, cb)
+	if not tab or not tab.CreateDropdown then return nil end
+	local ok, ctrl = pcall(function()
+		return tab:CreateDropdown({
+			Name = name,
+			Options = opts,
+			CurrentOption = curOpt,
+			MultipleOptions = false,
+			Callback = cb,
+		}, key)
+	end)
+	if ok and ctrl then return ctrl end
+	local ok2, ctrl2 = pcall(function()
+		return tab:CreateDropdown({ Name = name, Options = opts, CurrentOption = curOpt, MultipleOptions = false, Callback = cb })
+	end)
+	return ok2 and ctrl2 or nil
+end
 
-local manualServerMap, selectedManualLabel = {}, nil
-Tabs.ManualHop:CreateSection("Manual Hop")
-Tabs.ManualHop:CreateDropdown({
-	Name = "Target",
-	Options = HopTargets,
-	CurrentOption = Config.ManualTarget,
-	MultipleOptions = false,
-	Callback = function(v)
-		local val = type(v) == "table" and v[1] or v
-		Config.ManualTarget = tostring(val or Config.ManualTarget); MarkConfigDirty(false)
-	end,
-}, "ManualTarget")
-local ServerDropdown = Tabs.ManualHop:CreateDropdown({
-	Name = "Server",
-	Options = { "Press Refresh Server" },
-	CurrentOption = "Press Refresh Server",
-	MultipleOptions = false,
-	Callback = function(v)
-		selectedManualLabel = type(v) == "table" and v[1] or v
-	end,
-}, "ManualServer")
-Tabs.ManualHop:CreateButton({
-	Name = "Refresh Server",
-	Callback = function()
-		task.spawn(function()
-			local tName = tostring(Config.ManualTarget or "Dough King")
-			SetHopNotice("Fetch " .. tName, NOTICE_TTL)
-			local entries = FetchServersForTarget(tName, true)
-			table.clear(manualServerMap)
-			local labels = {}
-			for i, entry in ipairs(entries) do
-				local label = string.format("#%d | %s/%d | %s", i, tostring(entry.players or "?"), entry.maxPlayers or 12, string.sub(entry.jobId, 1, 8))
-				manualServerMap[label] = entry; table.insert(labels, label)
+if Window then
+	pcall(function() if Window.CreateHomeTab then Window:CreateHomeTab() end end)
+
+	local function MakeTab(name, icon)
+		local ok, t = pcall(function()
+			return Window:CreateTab({ Name = name, Icon = icon, ImageSource = "Material", ShowTitle = true })
+		end)
+		return ok and t or nil
+	end
+
+	local Tabs = {
+		Status = MakeTab("Server Status", "assessment"),
+		Hop = MakeTab("Auto Hop", "explore"),
+		ManualHop = MakeTab("Manual Hop", "search"),
+		Farm = MakeTab("Farm", "home"),
+		ESP = MakeTab("ESP", "visibility"),
+		Webhook = MakeTab("Webhook", "notifications"),
+		Setting = MakeTab("Settings", "settings"),
+	}
+
+	if Tabs.Status then
+		statusLabels = {
+			Moon = { title = "Moon", para = SafeCreateParagraph(Tabs.Status, "Moon", "0%") },
+			Time = { title = "Server Uptime", para = SafeCreateParagraph(Tabs.Status, "Server Uptime", "00:00:00") },
+			Chalice = { title = "Fist / Chalice Prediction", para = SafeCreateParagraph(Tabs.Status, "Fist / Chalice Prediction", "04:00:00") },
+			Raid = { title = "Raid Castle", para = SafeCreateParagraph(Tabs.Status, "Raid Castle", "Checking...") },
+			Cake = { title = "Cake Prince Spawner", para = SafeCreateParagraph(Tabs.Status, "Cake Prince Spawner", "Checking...") },
+			Players = { title = "Players", para = SafeCreateParagraph(Tabs.Status, "Players", tostring(#Players:GetPlayers()) .. "/12") },
+		}
+	end
+
+	if Tabs.Hop then
+		pcall(function() Tabs.Hop:CreateSection("Auto Hop") end)
+		SafeDropdown(Tabs.Hop, "HopTarget", "Hop Target", HopTargets, Config.HopTarget, function(v)
+			local val = type(v) == "table" and v[1] or v
+			Config.HopTarget = tostring(val or Config.HopTarget); MarkConfigDirty(false)
+			lockedBossPart = nil; cakeDomainEntered = false; cakeQueenSleighCalled = false; cakeQueenCutsceneUntil = 0
+			checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false; lastDealerCheck = 0
+		end)
+		UI_Toggles.AutoHop = SafeToggle(Tabs.Hop, "AutoHop", "Auto Hop", Config.AutoHop, function(v)
+			Config.AutoHop = (v == true); checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
+			MarkConfigDirty(false); SetTopBarWorking(Config.AutoHop or hopInFlight)
+			if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
+		end)
+	end
+
+	local manualServerMap, selectedManualLabel = {}, nil
+	if Tabs.ManualHop then
+		pcall(function() Tabs.ManualHop:CreateSection("Manual Hop") end)
+		SafeDropdown(Tabs.ManualHop, "ManualTarget", "Target", HopTargets, Config.ManualTarget, function(v)
+			local val = type(v) == "table" and v[1] or v
+			Config.ManualTarget = tostring(val or Config.ManualTarget); MarkConfigDirty(false)
+		end)
+		local ServerDropdown = SafeDropdown(Tabs.ManualHop, "ManualServer", "Server", { "Press Refresh Server" }, "Press Refresh Server", function(v)
+			selectedManualLabel = type(v) == "table" and v[1] or v
+		end)
+		pcall(function()
+			Tabs.ManualHop:CreateButton({
+				Name = "Refresh Server",
+				Callback = function()
+					task.spawn(function()
+						local tName = tostring(Config.ManualTarget or "Dough King")
+						SetHopNotice("Fetch " .. tName, NOTICE_TTL)
+						local entries = FetchServersForTarget(tName, true)
+						table.clear(manualServerMap)
+						local labels = {}
+						for i, entry in ipairs(entries) do
+							local label = string.format("#%d | %s/%d | %s", i, tostring(entry.players or "?"), entry.maxPlayers or 12, string.sub(entry.jobId, 1, 8))
+							manualServerMap[label] = entry; table.insert(labels, label)
+						end
+						if #labels == 0 then
+							labels = { "No server " .. tName }; selectedManualLabel = nil; SetHopNotice("No srv " .. tName, NOTICE_TTL)
+						else
+							selectedManualLabel = labels[1]; SetHopNotice("Found " .. tostring(#entries), NOTICE_TTL)
+						end
+						if ServerDropdown and ServerDropdown.Refresh then pcall(function() ServerDropdown:Refresh(labels, true) end) end
+						if ServerDropdown and ServerDropdown.Set and selectedManualLabel then pcall(function() ServerDropdown:Set(selectedManualLabel) end) end
+					end)
+				end,
+			})
+			Tabs.ManualHop:CreateButton({
+				Name = "Hop to Server",
+				Callback = function()
+					task.spawn(function()
+						local entry = selectedManualLabel and manualServerMap[selectedManualLabel] or nil
+						if not entry or not entry.jobId then SetHopNotice("No srv " .. tostring(Config.ManualTarget), NOTICE_TTL); return end
+						TeleportToJobId(entry.jobId, "Hop -> " .. string.sub(entry.jobId, 1, 8))
+					end)
+				end,
+			})
+		end)
+	end
+
+	if Tabs.Farm then
+		pcall(function() Tabs.Farm:CreateSection("Farming") end)
+		UI_Toggles.AutoFarmTarget = SafeToggle(Tabs.Farm, "AutoFarmTarget", "Auto Farm Target", Config.AutoFarmTarget, function(v) Config.AutoFarmTarget = (v == true); MarkConfigDirty(false) end)
+		UI_Toggles.AutoPirate = SafeToggle(Tabs.Farm, "AutoPirate", "Auto Raid Pirate (Hop)", Config.AutoPirate, function(v) Config.AutoPirate = (v == true); lastRaidHopAt = 0; MarkConfigDirty(false) end)
+		UI_Toggles.AutoYamaHop = SafeToggle(Tabs.Farm, "AutoYamaHop", "Auto Get Yama", Config.AutoYamaHop, function(v) Config.AutoYamaHop = (v == true); MarkConfigDirty(false); if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end end)
+		UI_Toggles.AutoTushitaHop = SafeToggle(Tabs.Farm, "AutoTushitaHop", "Auto Get Tushita", Config.AutoTushitaHop, function(v) Config.AutoTushitaHop = (v == true); MarkConfigDirty(false); if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end end)
+		UI_Toggles.AutoPullLever = SafeToggle(Tabs.Farm, "AutoPullLever", "Auto Pull Lever", Config.AutoPullLever, function(v) Config.AutoPullLever = (v == true); MarkConfigDirty(false) end)
+
+		pcall(function() Tabs.Farm:CreateSection("Haki & Sea") end)
+		SafeDropdown(Tabs.Farm, "SelectedHakiColor", "Haki Color", HakiColorOptions, Config.SelectedHakiColor, function(v)
+			local val = type(v) == "table" and v[1] or v
+			Config.SelectedHakiColor = tostring(val or Config.SelectedHakiColor); lastDealerCheck = 0; MarkConfigDirty(false)
+		end)
+		UI_Toggles.AutoBuyHakiColor = SafeToggle(Tabs.Farm, "AutoBuyHakiColor", "Auto Buy Haki Color", Config.AutoBuyHakiColor, function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0; MarkConfigDirty(false); if Config.AutoBuyHakiColor then task.spawn(RunAutoBuyHakiLoop) end end)
+		pcall(function() Tabs.Farm:CreateButton({ Name = "Fly To Barista Cousin & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end }) end)
+		UI_Toggles.TweenToMirage = SafeToggle(Tabs.Farm, "TweenToMirage", "Tween To Mirage Island", Config.TweenToMirage, function(v) Config.TweenToMirage = (v == true); MarkConfigDirty(false); SyncBoatLoop() end)
+		UI_Toggles.AutoSailSea = SafeToggle(Tabs.Farm, "AutoSailSea", "Auto Sail Sea (Sleigh)", Config.AutoSailSea, function(v) Config.AutoSailSea = (v == true); MarkConfigDirty(false); SyncBoatLoop() end)
+	end
+
+	if Tabs.ESP then
+		pcall(function() Tabs.ESP:CreateSection("ESP") end)
+		UI_Toggles.EspPlayers = SafeToggle(Tabs.ESP, "EspPlayers", "Player ESP", Config.EspPlayers, function(v) Config.EspPlayers = (v == true); RefreshESP(); MarkConfigDirty(false) end)
+		UI_Toggles.EspBosses = SafeToggle(Tabs.ESP, "EspBosses", "Boss ESP", Config.EspBosses, function(v) Config.EspBosses = (v == true); RefreshESP(); MarkConfigDirty(false) end)
+		UI_Toggles.EspMirageGear = SafeToggle(Tabs.ESP, "EspMirageGear", "Mirage & Gear ESP", Config.EspMirageGear, function(v) Config.EspMirageGear = (v == true); RefreshESP(); MarkConfigDirty(false) end)
+	end
+
+	if Tabs.Webhook then
+		pcall(function() Tabs.Webhook:CreateSection("Discord Webhook") end)
+		pcall(function()
+			Tabs.Webhook:CreateInput({
+				Name = "Webhook url",
+				PlaceholderText = "https://discord.com/api/webhooks/...",
+				CurrentValue = Config.WebhookUrl,
+				RemoveTextAfterFocusLost = false,
+				Callback = function(v) Config.WebhookUrl = tostring(v or ""); MarkConfigDirty(true) end,
+			}, "WebhookUrl")
+		end)
+		UI_Toggles.WarnWhenKillBoss = SafeToggle(Tabs.Webhook, "WarnWhenKillBoss", "Warn when kill boss", Config.WarnWhenKillBoss, function(v) Config.WarnWhenKillBoss = (v == true); MarkConfigDirty(true) end)
+		pcall(function()
+			Tabs.Webhook:CreateButton({
+				Name = "Test Webhook",
+				Callback = function()
+					task.spawn(function()
+						local ok, msg = SendDiscordWebhook("Webhook Test", "Player: " .. LocalPlayer.Name .. "\nJobId: `" .. tostring(game.JobId) .. "`", 0x38BDF8)
+						SetHopNotice(ok and "Webhook OK" or ("Webhook err: " .. tostring(msg)), NOTICE_TTL)
+					end)
+				end,
+			})
+		end)
+	end
+
+	if Tabs.Setting then
+		pcall(function() Tabs.Setting:CreateSection("General & Movement") end)
+		SafeDropdown(Tabs.Setting, "JoinTeam", "Join Team", TeamOptions, Config.JoinTeam, function(v)
+			local val = type(v) == "table" and v[1] or v
+			Config.JoinTeam = (val == "Pirates") and "Pirates" or "Marines"; MarkConfigDirty(true); task.spawn(function() JoinTeam(Config.JoinTeam) end)
+		end)
+		UI_Toggles.AutoLoadScript = SafeToggle(Tabs.Setting, "AutoLoadScript", "Auto Load Script", Config.AutoLoadScript, function(v) Config.AutoLoadScript = (v == true); SyncAutoLoadQueue(); MarkConfigDirty(false) end)
+		UI_Toggles.UseIslandPortals = SafeToggle(Tabs.Setting, "UseIslandPortals", "Use Island Portals", Config.UseIslandPortals, function(v) Config.UseIslandPortals = (v == true); MarkConfigDirty(false) end)
+		UI_Toggles.UseBoatForSeaEvent = SafeToggle(Tabs.Setting, "UseBoatForSeaEvent", "Use Boat When Tweening To Sea Island", Config.UseBoatForSeaEvent, function(v) Config.UseBoatForSeaEvent = (v == true); MarkConfigDirty(false); SyncBoatLoop() end)
+		UI_Toggles.WalkOnWater = SafeToggle(Tabs.Setting, "WalkOnWater", "Walk on Water", Config.WalkOnWater, function(v) Config.WalkOnWater = (v == true); MarkConfigDirty(false) end)
+		pcall(function()
+			Tabs.Setting:CreateSlider({ Name = "Glide Speed", Range = { 60, 250 }, Increment = 5, CurrentValue = Config.GlideSpeed, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed; MarkConfigDirty(false) end }, "GlideSpeed")
+		end)
+
+		pcall(function() Tabs.Setting:CreateSection("Combat") end)
+		UI_Toggles.FastAttack = SafeToggle(Tabs.Setting, "FastAttack", "Fast Attack", Config.FastAttack, function(v) Config.FastAttack = (v == true); SyncAttackEngineConfig(); MarkConfigDirty(false) end)
+		UI_Toggles.AutoEquipWhenFarming = SafeToggle(Tabs.Setting, "AutoEquipWhenFarming", "Auto Equip When Farming", Config.AutoEquipWhenFarming, function(v) Config.AutoEquipWhenFarming = (v == true); SyncAttackEngineConfig(); MarkConfigDirty(false) end)
+		UI_Toggles.DoubleDamage = SafeToggle(Tabs.Setting, "DoubleDamage", "Double Damage Melee+Fruit", Config.DoubleDamage, function(v) Config.DoubleDamage = (v == true); MarkConfigDirty(false) end)
+		SafeDropdown(Tabs.Setting, "WeaponType", "Weapon", { "Melee", "Sword", "Gun", "Fruit" }, Config.WeaponType, function(v)
+			local val = type(v) == "table" and v[1] or v
+			Config.WeaponType = tostring(val or Config.WeaponType); SyncAttackEngineConfig(); MarkConfigDirty(false)
+		end)
+		pcall(function()
+			Tabs.Setting:CreateSlider({ Name = "Attack Range", Range = { 50, 260 }, Increment = 5, CurrentValue = Config.Range, Callback = function(v) Config.Range = tonumber(v) or Config.Range; SyncAttackEngineConfig(); MarkConfigDirty(false) end }, "Range")
+			Tabs.Setting:CreateButton({ Name = "Scan Attack Remotes", Callback = function() AttackEngine.ScanRemotes(true); SetTopBarStatus("Rescanned", 3) end })
+		end)
+
+		if Tabs.Setting.BuildConfigSection then pcall(function() Tabs.Setting:BuildConfigSection() end) end
+		if Tabs.Setting.BuildThemeSection then pcall(function() Tabs.Setting:BuildThemeSection() end) end
+	end
+
+	if Luna.LoadAutoloadConfig then pcall(function() Luna:LoadAutoloadConfig() end) end
+else
+	-- Fallback UI nếu executor chặn tải CDN Luna
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "TawxmFallbackUI"; sg.ResetOnSpawn = false; sg.DisplayOrder = 998
+	sg.Parent = GetGuiParent()
+	local box = Instance.new("Frame")
+	box.Size = UDim2.fromOffset(310, 280); box.Position = UDim2.new(0, 64, 0.5, -140)
+	box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Active = true; box.Draggable = true; box.Parent = sg
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -16, 0, 30); title.Position = UDim2.fromOffset(8, 4)
+	title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold; title.TextSize = 13
+	title.TextColor3 = Color3.fromRGB(56, 189, 248); title.Text = "tawxm (Luna CDN failed - Fallback)"; title.Parent = box
+	fallbackFrame = box
+
+	local list = Instance.new("ScrollingFrame")
+	list.Size = UDim2.new(1, -16, 1, -44); list.Position = UDim2.fromOffset(8, 38)
+	list.BackgroundTransparency = 1; list.ScrollBarThickness = 4; list.Parent = box
+	local lay = Instance.new("UIListLayout", list); lay.Padding = UDim.new(0, 6)
+
+	local function AddBtn(label, key, onClick)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1, -6, 0, 32); b.Font = Enum.Font.GothamBold; b.TextSize = 12
+		b.BackgroundColor3 = Color3.fromRGB(30, 41, 59); b.TextColor3 = Color3.new(1, 1, 1)
+		b.Text = label; b.Parent = list
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		b.MouseButton1Click:Connect(function()
+			if key then
+				Config[key] = not Config[key]
+				b.Text = label .. ": " .. (Config[key] and "ON" or "OFF")
+				MarkConfigDirty(false)
 			end
-			if #labels == 0 then
-				labels = { "No server " .. tName }; selectedManualLabel = nil; SetHopNotice("No srv " .. tName, NOTICE_TTL)
-			else
-				selectedManualLabel = labels[1]; SetHopNotice("Found " .. tostring(#entries), NOTICE_TTL)
-			end
-			if ServerDropdown and ServerDropdown.Refresh then pcall(function() ServerDropdown:Refresh(labels, true) end) end
-			if ServerDropdown and ServerDropdown.Set and selectedManualLabel then pcall(function() ServerDropdown:Set(selectedManualLabel) end) end
+			if onClick then onClick() end
 		end)
-	end,
-})
-Tabs.ManualHop:CreateButton({
-	Name = "Hop to Server",
-	Callback = function()
-		task.spawn(function()
-			local entry = selectedManualLabel and manualServerMap[selectedManualLabel] or nil
-			if not entry or not entry.jobId then SetHopNotice("No srv " .. tostring(Config.ManualTarget), NOTICE_TTL); return end
-			TeleportToJobId(entry.jobId, "Hop -> " .. string.sub(entry.jobId, 1, 8))
-		end)
-	end,
-})
-
-Tabs.Farm:CreateSection("Farming")
-UI_Toggles.AutoFarmTarget = Tabs.Farm:CreateToggle({ Name = "Auto Farm Target", CurrentValue = Config.AutoFarmTarget, Callback = function(v) Config.AutoFarmTarget = (v == true); MarkConfigDirty(false) end }, "AutoFarmTarget")
-UI_Toggles.AutoPirate = Tabs.Farm:CreateToggle({ Name = "Auto Raid Pirate (Hop)", CurrentValue = Config.AutoPirate, Callback = function(v) Config.AutoPirate = (v == true); lastRaidHopAt = 0; MarkConfigDirty(false) end }, "AutoPirate")
-UI_Toggles.AutoYamaHop = Tabs.Farm:CreateToggle({ Name = "Auto Get Yama", CurrentValue = Config.AutoYamaHop, Callback = function(v) Config.AutoYamaHop = (v == true); MarkConfigDirty(false); if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end end }, "AutoYamaHop")
-UI_Toggles.AutoTushitaHop = Tabs.Farm:CreateToggle({ Name = "Auto Get Tushita", CurrentValue = Config.AutoTushitaHop, Callback = function(v) Config.AutoTushitaHop = (v == true); MarkConfigDirty(false); if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end end }, "AutoTushitaHop")
-UI_Toggles.AutoPullLever = Tabs.Farm:CreateToggle({ Name = "Auto Pull Lever", CurrentValue = Config.AutoPullLever, Callback = function(v) Config.AutoPullLever = (v == true); MarkConfigDirty(false) end }, "AutoPullLever")
-
-Tabs.Farm:CreateSection("Haki & Sea")
-Tabs.Farm:CreateDropdown({
-	Name = "Haki Color",
-	Options = HakiColorOptions,
-	CurrentOption = Config.SelectedHakiColor,
-	MultipleOptions = false,
-	Callback = function(v)
-		local val = type(v) == "table" and v[1] or v
-		Config.SelectedHakiColor = tostring(val or Config.SelectedHakiColor); lastDealerCheck = 0; MarkConfigDirty(false)
-	end,
-}, "SelectedHakiColor")
-UI_Toggles.AutoBuyHakiColor = Tabs.Farm:CreateToggle({ Name = "Auto Buy Haki Color", CurrentValue = Config.AutoBuyHakiColor, Callback = function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0; MarkConfigDirty(false); if Config.AutoBuyHakiColor then task.spawn(RunAutoBuyHakiLoop) end end }, "AutoBuyHakiColor")
-Tabs.Farm:CreateButton({ Name = "Fly To Barista Cousin & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
-UI_Toggles.TweenToMirage = Tabs.Farm:CreateToggle({ Name = "Tween To Mirage Island", CurrentValue = Config.TweenToMirage, Callback = function(v) Config.TweenToMirage = (v == true); MarkConfigDirty(false); SyncBoatLoop() end }, "TweenToMirage")
-UI_Toggles.AutoSailSea = Tabs.Farm:CreateToggle({ Name = "Auto Sail Sea (Sleigh)", CurrentValue = Config.AutoSailSea, Callback = function(v) Config.AutoSailSea = (v == true); MarkConfigDirty(false); SyncBoatLoop() end }, "AutoSailSea")
-
-Tabs.ESP:CreateSection("ESP")
-UI_Toggles.EspPlayers = Tabs.ESP:CreateToggle({ Name = "Player ESP", CurrentValue = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); RefreshESP(); MarkConfigDirty(false) end }, "EspPlayers")
-UI_Toggles.EspBosses = Tabs.ESP:CreateToggle({ Name = "Boss ESP", CurrentValue = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); RefreshESP(); MarkConfigDirty(false) end }, "EspBosses")
-UI_Toggles.EspMirageGear = Tabs.ESP:CreateToggle({ Name = "Mirage & Gear ESP", CurrentValue = Config.EspMirageGear, Callback = function(v) Config.EspMirageGear = (v == true); RefreshESP(); MarkConfigDirty(false) end }, "EspMirageGear")
-
-Tabs.Webhook:CreateSection("Discord Webhook")
-Tabs.Webhook:CreateInput({
-	Name = "Webhook url",
-	PlaceholderText = "https://discord.com/api/webhooks/...",
-	CurrentValue = Config.WebhookUrl,
-	RemoveTextAfterFocusLost = false,
-	Callback = function(v) Config.WebhookUrl = tostring(v or ""); MarkConfigDirty(true) end,
-}, "WebhookUrl")
-UI_Toggles.WarnWhenKillBoss = Tabs.Webhook:CreateToggle({
-	Name = "Warn when kill boss",
-	CurrentValue = Config.WarnWhenKillBoss,
-	Callback = function(v) Config.WarnWhenKillBoss = (v == true); MarkConfigDirty(true) end,
-}, "WarnWhenKillBoss")
-Tabs.Webhook:CreateButton({
-	Name = "Test Webhook",
-	Callback = function()
-		task.spawn(function()
-			local ok, msg = SendDiscordWebhook("Webhook Test", "Player: " .. LocalPlayer.Name .. "\nJobId: `" .. tostring(game.JobId) .. "`", 0x38BDF8)
-			SetHopNotice(ok and "Webhook OK" or ("Webhook err: " .. tostring(msg)), NOTICE_TTL)
-		end)
-	end,
-})
-
-Tabs.Setting:CreateSection("General & Movement")
-Tabs.Setting:CreateDropdown({
-	Name = "Join Team",
-	Options = TeamOptions,
-	CurrentOption = Config.JoinTeam,
-	MultipleOptions = false,
-	Callback = function(v)
-		local val = type(v) == "table" and v[1] or v
-		Config.JoinTeam = (val == "Pirates") and "Pirates" or "Marines"; MarkConfigDirty(true); task.spawn(function() JoinTeam(Config.JoinTeam) end)
-	end,
-}, "JoinTeam")
-UI_Toggles.AutoLoadScript = Tabs.Setting:CreateToggle({ Name = "Auto Load Script", CurrentValue = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SyncAutoLoadQueue(); MarkConfigDirty(false) end }, "AutoLoadScript")
-UI_Toggles.UseIslandPortals = Tabs.Setting:CreateToggle({ Name = "Use Island Portals", CurrentValue = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); MarkConfigDirty(false) end }, "UseIslandPortals")
-UI_Toggles.UseBoatForSeaEvent = Tabs.Setting:CreateToggle({ Name = "Use Boat When Tweening To Sea Island", CurrentValue = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); MarkConfigDirty(false); SyncBoatLoop() end }, "UseBoatForSeaEvent")
-UI_Toggles.WalkOnWater = Tabs.Setting:CreateToggle({ Name = "Walk on Water", CurrentValue = Config.WalkOnWater, Callback = function(v) Config.WalkOnWater = (v == true); MarkConfigDirty(false) end }, "WalkOnWater")
-Tabs.Setting:CreateSlider({ Name = "Glide Speed", Range = { 60, 250 }, Increment = 5, CurrentValue = Config.GlideSpeed, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed; MarkConfigDirty(false) end }, "GlideSpeed")
-
-Tabs.Setting:CreateSection("Combat")
-UI_Toggles.FastAttack = Tabs.Setting:CreateToggle({ Name = "Fast Attack", CurrentValue = Config.FastAttack, Callback = function(v) Config.FastAttack = (v == true); SyncAttackEngineConfig(); MarkConfigDirty(false) end }, "FastAttack")
-UI_Toggles.AutoEquipWhenFarming = Tabs.Setting:CreateToggle({ Name = "Auto Equip When Farming", CurrentValue = Config.AutoEquipWhenFarming, Callback = function(v) Config.AutoEquipWhenFarming = (v == true); SyncAttackEngineConfig(); MarkConfigDirty(false) end }, "AutoEquipWhenFarming")
-UI_Toggles.DoubleDamage = Tabs.Setting:CreateToggle({ Name = "Double Damage Melee+Fruit", CurrentValue = Config.DoubleDamage, Callback = function(v) Config.DoubleDamage = (v == true); MarkConfigDirty(false) end }, "DoubleDamage")
-Tabs.Setting:CreateDropdown({
-	Name = "Weapon",
-	Options = { "Melee", "Sword", "Gun", "Fruit" },
-	CurrentOption = Config.WeaponType,
-	MultipleOptions = false,
-	Callback = function(v)
-		local val = type(v) == "table" and v[1] or v
-		Config.WeaponType = tostring(val or Config.WeaponType); SyncAttackEngineConfig(); MarkConfigDirty(false)
-	end,
-}, "WeaponType")
-Tabs.Setting:CreateSlider({ Name = "Attack Range", Range = { 50, 260 }, Increment = 5, CurrentValue = Config.Range, Callback = function(v) Config.Range = tonumber(v) or Config.Range; SyncAttackEngineConfig(); MarkConfigDirty(false) end }, "Range")
-Tabs.Setting:CreateButton({ Name = "Scan Attack Remotes", Callback = function() AttackEngine.ScanRemotes(true); SetTopBarStatus("Rescanned", 3) end })
-
-if Tabs.Setting.BuildConfigSection then pcall(function() Tabs.Setting:BuildConfigSection() end) end
-if Tabs.Setting.BuildThemeSection then pcall(function() Tabs.Setting:BuildThemeSection() end) end
-if Luna.LoadAutoloadConfig then pcall(function() Luna:LoadAutoloadConfig() end) end
+	end
+	AddBtn("Auto Hop", "AutoHop", function() SetTopBarWorking(Config.AutoHop or hopInFlight) end)
+	AddBtn("Auto Farm Target", "AutoFarmTarget")
+	AddBtn("Auto Raid Pirate", "AutoPirate")
+	AddBtn("Fast Attack", "FastAttack", SyncAttackEngineConfig)
+	AddBtn("Hop Now (" .. Config.HopTarget .. ")", nil, function() task.spawn(function() HopToServer(Config.HopTarget, true) end) end)
+end
 
 ToggleWindowUI = function()
-	if Window.Minimize then pcall(function() Window:Minimize() end)
-	elseif Window.Toggle then pcall(function() Window:Toggle() end) end
+	if fallbackFrame then
+		fallbackFrame.Visible = not fallbackFrame.Visible
+		return
+	end
+	if Window then
+		if Window.Minimize then pcall(function() Window:Minimize() end)
+		elseif Window.Toggle then pcall(function() Window:Toggle() end) end
+	end
 end
 
 UpdateServerStatusTab = function()
@@ -2521,8 +2632,8 @@ task.spawn(function()
 	while envStore.__TAWXM_GEN__ == MY_GEN do
 		task.wait(0.5)
 		pcall(UpdateServerStatusTab)
-		JoinTeam(Config.JoinTeam)
-		EnableArmamentHaki()
+		pcall(JoinTeam, Config.JoinTeam)
+		pcall(EnableArmamentHaki)
 
 		local now = os.clock()
 		if hopNoticeText and now >= hopNoticeUntil then hopNoticeText = nil end
