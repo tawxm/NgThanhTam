@@ -951,7 +951,8 @@ end
 
 local function GetServerUptimeSec()
 	local d = tonumber(workspace.DistributedGameTime) or 0
-	return d > 0 and math.floor(d) or math.max(0, math.floor(os.clock() - joinServerClock))
+	if d > 1 then return math.floor(d) end
+	return math.max(0, math.floor(os.clock() - joinServerClock))
 end
 
 local function CheckEventOrNpcPresent(targetName)
@@ -1416,16 +1417,30 @@ local function IsHakiColorTarget(name) return HakiColorTargets[name] == true end
 local function IsEventTarget(name) return EventTargets[name] == true end
 
 local lastCakeSpawnerCheck = 0
-local cachedCakeSpawnerText = "Unknown"
+local cachedCakeSpawnerText = "Checking..."
 local function GetCakePrinceSpawnerStatus()
 	local now = os.clock()
-	if (now - lastCakeSpawnerCheck) < 2.5 then return cachedCakeSpawnerText end
+	if (now - lastCakeSpawnerCheck) < 2.5 and cachedCakeSpawnerText ~= "Checking..." then
+		return cachedCakeSpawnerText
+	end
 	lastCakeSpawnerCheck = now
-	local result = InvokeCommF("CakePrinceSpawner")
-	if result == nil then return cachedCakeSpawnerText end
-	local raw = tostring(result)
-	local mobsLeft = tonumber(raw:match("%d+"))
-	cachedCakeSpawnerText = mobsLeft ~= nil and ("mobsLeft: " .. tostring(mobsLeft)) or raw
+
+	local ok, kq = pcall(function()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local commF = remotes and remotes:FindFirstChild("CommF_")
+		if not commF or not commF:IsA("RemoteFunction") then
+			return nil
+		end
+		return commF:InvokeServer("CakePrinceSpawner")
+	end)
+
+	if ok and kq ~= nil then
+		local conLai = tonumber(tostring(kq):match("%d+"))
+		cachedCakeSpawnerText = conLai and ("Còn " .. tostring(conLai) .. " mob") or tostring(kq)
+	elseif cachedCakeSpawnerText == "" then
+		cachedCakeSpawnerText = "Checking..."
+	end
+
 	return cachedCakeSpawnerText
 end
 
@@ -2144,9 +2159,19 @@ end
 local function SafeSetPara(para, txt)
 	if not para then return end
 	local s = tostring(txt or "")
-	if para.SetDesc then pcall(function() para:SetDesc(s) end) end
-	if para.SetContent then pcall(function() para:SetContent(s) end) end
-	if para.SetValue then pcall(function() para:SetValue(s) end) end
+	local updated = false
+	if type(para.SetDesc) == "function" then updated = pcall(function() para:SetDesc(s) end) end
+	if type(para.SetContent) == "function" then pcall(function() para:SetContent(s) end) end
+	if not updated and type(para.SetValue) == "function" then pcall(function() para:SetValue(s) end) end
+	local obj = para.Frame or para.Instance or para.Holder
+	if typeof(obj) == "Instance" then
+		for _, lbl in ipairs(obj:GetDescendants()) do
+			if lbl:IsA("TextLabel") and lbl.Name ~= "Title" then
+				lbl.Text = s
+				lbl.TextWrapped = true
+			end
+		end
+	end
 end
 
 local Fluent = FetchFluent()
@@ -2176,8 +2201,8 @@ if Fluent then
 		local MoonPara = Tabs.Status:AddParagraph({ Title = "Moon", Content = "0%" })
 		local TimePara = Tabs.Status:AddParagraph({ Title = "Server Uptime", Content = "00:00:00" })
 		local KeyChalicePara = Tabs.Status:AddParagraph({ Title = "Fist / Chalice Prediction", Content = "04:00:00" })
-		local RaidPara = Tabs.Status:AddParagraph({ Title = "Raid Castle", Content = "None" })
-		local CakeMobPara = Tabs.Status:AddParagraph({ Title = "Cake Prince Spawner", Content = "Unknown" })
+		local RaidPara = Tabs.Status:AddParagraph({ Title = "Raid Castle", Content = "Checking..." })
+		local CakeMobPara = Tabs.Status:AddParagraph({ Title = "Cake Prince Spawner", Content = "Checking..." })
 		local PlayersPara = Tabs.Status:AddParagraph({ Title = "Players", Content = tostring(#Players:GetPlayers()) .. "/12" })
 
 		UpdateServerStatusTab = function()
@@ -2195,6 +2220,41 @@ if Fluent then
 		Players.PlayerAdded:Connect(UpdateServerStatusTab)
 		Players.PlayerRemoving:Connect(UpdateServerStatusTab)
 		task.defer(UpdateServerStatusTab)
+
+		local function FixFluentLayout()
+			local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+			local w = math.clamp(math.floor(vp.X * 0.70), 520, 680)
+			local h = math.clamp(math.floor(vp.Y * 0.72), 340, 460)
+			local roots = { LocalPlayer:FindFirstChild("PlayerGui"), game:GetService("CoreGui") }
+			for _, root in ipairs(roots) do
+				if root then
+					for _, gui in ipairs(root:GetChildren()) do
+						if gui:IsA("ScreenGui") and gui.Name ~= "TawxmTopBar" and gui.Name ~= "TawxmESP" then
+							for _, frame in ipairs(gui:GetDescendants()) do
+								if frame:IsA("Frame") and frame.AbsoluteSize.X >= 300 and frame.AbsoluteSize.Y >= 200 then
+									local hasBrand = false
+									for _, d in ipairs(frame:GetDescendants()) do
+										if d:IsA("TextLabel") and (d.Text == "tawxm" or d.Text == "NgThanhTam") then
+											hasBrand = true
+											break
+										end
+									end
+									if hasBrand then
+										frame.Size = UDim2.fromOffset(w, h)
+										frame.AnchorPoint = Vector2.new(0.5, 0.5)
+										frame.Position = UDim2.fromScale(0.5, 0.5)
+									end
+								elseif frame:IsA("ScrollingFrame") then
+									frame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		task.delay(0.2, function() pcall(FixFluentLayout) end)
+		task.delay(1.0, function() pcall(FixFluentLayout) end)
 
 		Tabs.Hop:AddDropdown("HopTarget", {
 			Title = "Hop Target", Values = HopTargets, Multi = false, Default = Config.HopTarget,
