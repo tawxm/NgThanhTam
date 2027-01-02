@@ -17,7 +17,7 @@ end
 
 -- Chống chạy trùng script / trùng UI trên cùng 1 server hoặc khi queue_on_teleport bắn lặp
 local GLOBAL_KEY = "__TAWXM_HOPBOSS_ACTIVE_JOB__"
-local envStore = (typeof(getgenv) == "function" and getgenv()) or _G
+local envStore = (type(getgenv) == "function" and getgenv()) or _G
 if envStore[GLOBAL_KEY] == game.JobId and envStore.__TAWXM_RUNNING__ then
 	return
 end
@@ -305,15 +305,19 @@ local function LoadConfig()
 			local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
 			if okDec and type(decoded) == "table" then
 				for k, v in pairs(decoded) do
-					if Config[k] ~= nil and typeof(v) == typeof(Config[k]) then Config[k] = v end
+					if Config[k] ~= nil and type(v) == type(Config[k]) then
+						Config[k] = v
+					end
 				end
 			end
 		end
 	end
-	Config.AutoHop = false
-	Config.AutoYamaHop = false
-	Config.AutoTushitaHop = false
-	Config.AutoPullLever = false
+	if type(Config.HopTarget) ~= "string" or Config.HopTarget == "" then
+		Config.HopTarget = "Dough King"
+	end
+	if type(Config.ManualTarget) ~= "string" or Config.ManualTarget == "" then
+		Config.ManualTarget = Config.HopTarget
+	end
 	Config.AutoLoadScript = true
 end
 LoadConfig()
@@ -332,9 +336,9 @@ end
 local queuedForCurrentTeleport = false
 local function QueueScriptOnTeleportOnce(code)
 	if queuedForCurrentTeleport or type(code) ~= "string" or code == "" then return end
-	local q = (typeof(queue_on_teleport) == "function" and queue_on_teleport)
-		or (typeof(syn) == "table" and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
-		or (typeof(fluxus) == "table" and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
+	local q = (type(queue_on_teleport) == "function" and queue_on_teleport)
+		or (type(syn) == "table" and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+		or (type(fluxus) == "table" and type(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
 	if q then
 		queuedForCurrentTeleport = true
 		pcall(q, code)
@@ -348,6 +352,7 @@ end
 
 LocalPlayer.OnTeleport:Connect(function(state)
 	if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
+		SaveConfig()
 		envStore.__TAWXM_RUNNING__ = false
 		SyncAutoLoadQueue()
 	end
@@ -481,6 +486,16 @@ task.spawn(function()
 		end
 	end
 end)
+
+local function FindMirageIsland()
+	local map = workspace:FindFirstChild("Map")
+	local locations = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations")
+	local island = (map and map:FindFirstChild("MysticIsland")) or (locations and locations:FindFirstChild("Mirage Island"))
+	if not island then return nil end
+	local pivot = island:GetPivot()
+	if not pivot or pivot.Position.Magnitude < 50 then return nil end
+	return island
+end
 
 local function GetBackpack()
 	local bp = LocalPlayer:FindFirstChildOfClass("Backpack") or LocalPlayer:FindFirstChild("Backpack")
@@ -947,16 +962,6 @@ local function GetMoonPercent()
 	local mins = Lighting:GetMinutesAfterMidnight() or 0
 	local map = { [0] = 0, [1] = 25, [2] = 50, [3] = 75 }
 	return map[math.floor((mins / 1440) * 4) % 4] or 0
-end
-
-local function FindMirageIsland()
-	local map = workspace:FindFirstChild("Map")
-	local locations = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations")
-	local island = (map and map:FindFirstChild("MysticIsland")) or (locations and locations:FindFirstChild("Mirage Island"))
-	if not island then return nil end
-	local pivot = island:GetPivot()
-	if not pivot or pivot.Position.Magnitude < 50 then return nil end
-	return island
 end
 
 local function GetMirageHighestPos(island)
@@ -1687,6 +1692,7 @@ local function TravelToSea(requiredSea)
 	lastSeaTravelAt = now; seaTravelAttempted = true
 	local msg = "TP " .. requiredSea
 	seaNoticeText = msg; seaNoticeUntil = now + 5; SetHopNotice(msg, 6)
+	SaveConfig()
 	SyncAutoLoadQueue()
 	task.spawn(function() InvokeCommF(table.unpack(args)) end)
 	return true
@@ -1889,6 +1895,7 @@ end
 
 local function TeleportToJobId(jobId, labelText)
 	if type(jobId) ~= "string" or jobId == "" or tried[jobId] then return false end
+	SaveConfig()
 	SyncAutoLoadQueue()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
@@ -1913,6 +1920,7 @@ local function HopToServer(targetName, immediate)
 	if immediate then hopAttemptedThisServer, hopInFlight, busy = false, false, false; hopGeneration = hopGeneration + 1 end
 	if hopInFlight or busy then return false end
 	if CheckBossSeaMismatch(targetName, immediate) then return false end
+	SaveConfig()
 	SyncAutoLoadQueue()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
@@ -2037,6 +2045,7 @@ local function HopEliteBrowser()
 			for id, info in pairs(list) do
 				if id ~= game.JobId and not tried[id] and type(info) == "table" and (info.Count or 12) < 11 then
 					tried[id] = true; SetHopNotice("Hop -> " .. string.sub(id, 1, 8), 8)
+					SaveConfig()
 					SyncAutoLoadQueue()
 					pcall(function() browser:InvokeServer("teleport", id) end); task.wait(8)
 				end
@@ -2102,6 +2111,7 @@ local function HopToIndraTushita()
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
 				SetHopNotice("Hop rip_indra", 8)
+				SaveConfig()
 				SyncAutoLoadQueue()
 				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(8)
 			end
@@ -2190,6 +2200,7 @@ local function FetchFluentLibrary()
 		if raw and #raw > 500 then
 			local okLoad, lib = pcall(function() return loadstring(raw)() end)
 			if okLoad and type(lib) == "table" and type(lib.CreateWindow) == "function" then return lib end
+			if not okLoad then warn("[tawxm] Fluent load error:", lib) end
 		end
 	end
 	return nil
@@ -2345,7 +2356,7 @@ if Fluent then
 
 		-- Setting Tab
 		local SecSetting = Tabs.Setting:AddSection("Travel & Combat")
-		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = true, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
+		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
 		UI_Toggles.UseIslandPortals = SecSetting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end })
 		UI_Toggles.UseBoatForSeaEvent = SecSetting:AddToggle("UseBoatForSeaEvent", { Title = "Use boat when tween to sea event island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); SaveConfig() end })
 		UI_Toggles.WalkOnWater = SecSetting:AddToggle("WalkOnWater", {
@@ -2366,6 +2377,21 @@ if Fluent then
 
 		pcall(function() win:SelectTab(1) end)
 	end
+end
+
+-- Khôi phục các vòng lặp/hop nếu config đã bật từ server trước
+SyncAutoLoadQueue()
+if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end
+if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end
+if Config.AutoHop then
+	SetTopBarWorking(true)
+	task.spawn(function()
+		task.wait(2.5)
+		if Config.AutoHop and envStore.__TAWXM_GEN__ == MY_SCRIPT_GEN then
+			CheckBossSeaMismatch(Config.HopTarget, false)
+			HopToServer(Config.HopTarget, true)
+		end
+	end)
 end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
