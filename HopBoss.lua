@@ -105,7 +105,7 @@ local PORTAL_ROUTES = {
 	["SeaCastle->Mansion"] = { Name = "SeaToMansion", DestIsland = "Mansion", Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
 	["Mansion->SeaCastle"] = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
 	["SeaCastle->Tiki"] = { Name = "SeaToTiki", DestIsland = "Tiki", Entrance = CONG.SeaToTiki, Dest = CONG.TikiToSea },
-	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.TikiToSea },
+	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.SeaToTiki },
 }
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
@@ -353,7 +353,6 @@ local tushitaTriedJobs = {}
 
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
-local UpdateServerStatusTab = function() end
 local FluentWindow = nil
 local UI_Toggles = {}
 
@@ -942,17 +941,6 @@ local function GetMoonState()
 	return isFull, minsLeft
 end
 
-local function GetMoonPercent()
-	local isFull = GetMoonState()
-	if isFull then return 100 end
-	local mins = Lighting:GetMinutesAfterMidnight()
-	if type(mins) == "number" and mins >= 0 then
-		local map = { [0] = 0, [1] = 25, [2] = 50, [3] = 75 }
-		return map[math.floor((mins / 1440) * 4) % 4] or 0
-	end
-	return 0
-end
-
 local function GetMirageHighestPos(island)
 	if not island then return nil end
 	local bestPos = island:GetPivot().Position + Vector3.new(0, 60, 0)
@@ -1469,34 +1457,6 @@ local function IsBossTarget(name) return BossTargets[name] == true end
 local function IsHakiColorTarget(name) return HakiColorTargets[name] == true end
 local function IsEventTarget(name) return EventTargets[name] == true end
 
-local lastCakeSpawnerCheck = 0
-local cachedCakeSpawnerText = "Checking..."
-local function GetCakePrinceSpawnerStatus()
-	local now = os.clock()
-	if (now - lastCakeSpawnerCheck) < 2.5 and cachedCakeSpawnerText ~= "Checking..." then
-		return cachedCakeSpawnerText
-	end
-	lastCakeSpawnerCheck = now
-
-	local ok, kq = pcall(function()
-		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-		local commF = remotes and remotes:FindFirstChild("CommF_")
-		if not commF or not commF:IsA("RemoteFunction") then
-			return nil
-		end
-		return commF:InvokeServer("CakePrinceSpawner")
-	end)
-
-	if ok and kq ~= nil then
-		local conLai = tonumber(tostring(kq):match("%d+"))
-		cachedCakeSpawnerText = conLai and ("Còn " .. tostring(conLai) .. " mob") or tostring(kq)
-	elseif cachedCakeSpawnerText == "" then
-		cachedCakeSpawnerText = "Checking..."
-	end
-
-	return cachedCakeSpawnerText
-end
-
 local function FindLiveBoss(bossName)
 	if not bossName or bossName == "" then return nil, false, nil end
 	local aliases = ApiTargetAliases[bossName] or { bossName }
@@ -1957,18 +1917,6 @@ end
 TeleportService.TeleportInitFailed:Connect(function(who) if who == LocalPlayer and hopInFlight then SkipFailedJobAndHop("Hop failed") end end)
 GuiService.ErrorMessageChanged:Connect(function(msg) if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Hop error") end end)
 
-local function IsRaidActive()
-	local enemies = workspace:FindFirstChild("Enemies")
-	local count = 0
-	if IsAlive(enemies) then
-		for _, m in ipairs(enemies:GetChildren()) do
-			local hum, hrp = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart") or GetHRP(m)
-			if hum and hrp and hum.Health > 0 and (hrp.Position - CASTLE_POS).Magnitude < CASTLE_RADIUS then count = count + 1 end
-		end
-	end
-	return count > 0, count
-end
-
 local function GetCastleRaidStatus()
 	local enemies = workspace:FindFirstChild("Enemies")
 	if not IsAlive(enemies) then return 0, nil, nil end
@@ -2192,11 +2140,6 @@ local function StepAutoPullLever(dt)
 	end
 end
 
-local function FormatHMS(sec)
-	sec = math.max(0, math.floor(sec or 0))
-	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
-end
-
 local FLUENT_URL = "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"
 
 local function FetchFluent()
@@ -2215,24 +2158,6 @@ local function SafeCreateTab(win, title, icon)
 	return win:AddTab({ Title = title })
 end
 
-local function SafeSetPara(para, txt)
-	if not para then return end
-	local s = tostring(txt or "")
-	local updated = false
-	if type(para.SetDesc) == "function" then updated = pcall(function() para:SetDesc(s) end) end
-	if type(para.SetContent) == "function" then pcall(function() para:SetContent(s) end) end
-	if not updated and type(para.SetValue) == "function" then pcall(function() para:SetValue(s) end) end
-	local obj = para.Frame or para.Instance or para.Holder
-	if typeof(obj) == "Instance" then
-		for _, lbl in ipairs(obj:GetDescendants()) do
-			if lbl:IsA("TextLabel") and lbl.Name ~= "Title" then
-				lbl.Text = s
-				lbl.TextWrapped = true
-			end
-		end
-	end
-end
-
 local Fluent = FetchFluent()
 if Fluent then
 	local okWin, win = pcall(function()
@@ -2249,40 +2174,12 @@ if Fluent then
 	if okWin and win then
 		FluentWindow = win
 		local Tabs = {
-			Status = SafeCreateTab(win, "Server Status", "activity"),
 			Hop = SafeCreateTab(win, "Auto Hop", "compass"),
 			ManualHop = SafeCreateTab(win, "Manual Hop", "search"),
 			Farm = SafeCreateTab(win, "Farm", "swords"),
 			ESP = SafeCreateTab(win, "ESP", "eye"),
 			Setting = SafeCreateTab(win, "Setting", "settings"),
 		}
-
-		local MoonPara = Tabs.Status:AddParagraph({ Title = "Moon", Content = "0%" })
-		local TimePara = Tabs.Status:AddParagraph({ Title = "Server Uptime", Content = "00:00:00" })
-		local KeyChalicePara = Tabs.Status:AddParagraph({ Title = "Fist / Chalice Prediction", Content = "04:00:00" })
-		local RaidPara = Tabs.Status:AddParagraph({ Title = "Raid Castle", Content = "Checking..." })
-		local CakeMobPara = Tabs.Status:AddParagraph({ Title = "Cake Prince Spawner", Content = "Checking..." })
-		local PlayersPara = Tabs.Status:AddParagraph({ Title = "Players", Content = tostring(#Players:GetPlayers()) .. "/12" })
-
-		UpdateServerStatusTab = function()
-			local up = GetServerUptimeSec()
-			local rem4h = FOUR_HOURS - (up % FOUR_HOURS)
-			if rem4h >= FOUR_HOURS then rem4h = 0 end
-			local raid, mobCount = IsRaidActive()
-			local isFull, minsLeft = GetMoonState()
-			local moonPct = GetMoonPercent()
-			local moonText = tostring(moonPct) .. "%" .. (isFull and " (Full)" or (minsLeft and (" ~" .. tostring(math.floor(minsLeft)) .. "m") or ""))
-			local maxPlr = tonumber(Players.MaxPlayers) or 12
-			SafeSetPara(MoonPara, moonText)
-			SafeSetPara(TimePara, FormatHMS(up))
-			SafeSetPara(KeyChalicePara, FormatHMS(rem4h))
-			SafeSetPara(RaidPara, raid and ("Active: " .. tostring(mobCount) .. " mobs") or "No raid")
-			SafeSetPara(CakeMobPara, GetCakePrinceSpawnerStatus())
-			SafeSetPara(PlayersPara, tostring(#Players:GetPlayers()) .. "/" .. tostring(maxPlr))
-		end
-		Players.PlayerAdded:Connect(UpdateServerStatusTab)
-		Players.PlayerRemoving:Connect(UpdateServerStatusTab)
-		task.defer(UpdateServerStatusTab)
 
 		local function FixFluentLayout()
 			local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
@@ -2448,7 +2345,6 @@ end)
 task.spawn(function()
 	while envStore.__TAWXM_GEN__ == MY_SCRIPT_GEN do
 		task.wait(0.8)
-		pcall(UpdateServerStatusTab)
 		EnableArmamentHaki()
 
 		local now = os.clock()
