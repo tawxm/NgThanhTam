@@ -15,7 +15,6 @@ if not LocalPlayer then
 	LocalPlayer = Players.LocalPlayer
 end
 
--- Chống chạy trùng script / trùng UI trên cùng 1 server hoặc khi queue_on_teleport bắn lặp
 local GLOBAL_KEY = "__TAWXM_HOPBOSS_ACTIVE_JOB__"
 local envStore = (type(getgenv) == "function" and getgenv()) or _G
 if envStore[GLOBAL_KEY] == game.JobId and envStore.__TAWXM_RUNNING__ then
@@ -26,7 +25,6 @@ envStore.__TAWXM_RUNNING__ = true
 envStore.__TAWXM_GEN__ = (tonumber(envStore.__TAWXM_GEN__) or 0) + 1
 local MY_SCRIPT_GEN = envStore.__TAWXM_GEN__
 
--- Dọn UI/ESP cũ nếu executor chạy lại
 do
 	local pg = LocalPlayer:FindFirstChild("PlayerGui")
 	if pg then
@@ -229,6 +227,22 @@ local function HttpGetSafe(url)
 	return nil
 end
 
+local function IsImageBytes(raw)
+	if type(raw) ~= "string" or #raw < 16 then return false end
+	if raw:sub(1, 4) == "\137PNG" then return true end
+	if raw:byte(1) == 0xFF and raw:byte(2) == 0xD8 and raw:byte(3) == 0xFF then return true end
+	if raw:sub(1, 4) == "RIFF" and raw:sub(9, 12) == "WEBP" then return true end
+	return false
+end
+
+local function SafeRemoveFile(path)
+	if type(delfile) == "function" and type(isfile) == "function" then
+		pcall(function()
+			if isfile(path) then delfile(path) end
+		end)
+	end
+end
+
 local function ToCustomAsset(path)
 	local assetFn = (type(getcustomasset) == "function" and getcustomasset)
 		or (type(getsynasset) == "function" and getsynasset)
@@ -240,19 +254,24 @@ end
 
 local function LoadToggleImageFromHttps()
 	local filePaths = { "tawxm_toggle_btn.png", "tawxm_btn.png" }
-	if type(isfile) == "function" then
+	if type(isfile) == "function" and type(readfile) == "function" then
 		for _, p in ipairs(filePaths) do
-			if isfile(p) then
+			local okRead, oldRaw = pcall(readfile, p)
+			if okRead and IsImageBytes(oldRaw) then
 				local cached = ToCustomAsset(p)
 				if cached then return cached end
+			else
+				SafeRemoveFile(p)
 			end
 		end
 	end
 	local bytes = HttpGetSafe(TOGGLE_IMAGE_URL)
-	if bytes and #bytes > 200 and type(writefile) == "function" then
+	if IsImageBytes(bytes) and type(writefile) == "function" then
 		for _, p in ipairs(filePaths) do
+			SafeRemoveFile(p)
 			local okWrite = pcall(writefile, p, bytes)
 			if okWrite then
+				task.wait(0.05)
 				local asset = ToCustomAsset(p)
 				if asset then return asset end
 			end
@@ -332,7 +351,6 @@ local function EnableArmamentHaki()
 	InvokeCommF("Buso")
 end
 
--- Auto Load chỉ queue 1 lần duy nhất cho mỗi lần teleport để tránh gọi chồng script
 local queuedForCurrentTeleport = false
 local function QueueScriptOnTeleportOnce(code)
 	if queuedForCurrentTeleport or type(code) ~= "string" or code == "" then return end
@@ -437,7 +455,6 @@ local function SetNoClipCached()
 	end
 end
 
--- Sàn Walk on Water: chỉ hoạt động khi bật Config.WalkOnWater
 local waterWalkPart = nil
 local function EnsureWaterWalkPart()
 	if waterWalkPart and waterWalkPart.Parent == workspace then return waterWalkPart end
@@ -1047,7 +1064,6 @@ local function CheckEventOrNpcPresent(targetName)
 	return false, nil
 end
 
--- Auto-sizing Pill có animation kéo giãn mượt + Nút bật tắt tải HTTPS (viền xanh cố định)
 local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
 do
@@ -1109,10 +1125,8 @@ do
 	task.spawn(function()
 		local asset = LoadToggleImageFromHttps()
 		if not toggleBtn.Parent then return end
-		if asset and asset ~= "" then
-			toggleBtn.Image = asset
-		end
-		for _ = 1, 12 do
+		toggleBtn.Image = (asset and asset ~= "") and asset or TOGGLE_FALLBACK_ASSET_ID
+		for _ = 1, 16 do
 			task.wait(0.25)
 			if not toggleBtn.Parent then return end
 			if toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero then
@@ -1120,14 +1134,12 @@ do
 				return
 			end
 		end
-		if toggleBtn.Parent then
+		if toggleBtn.Parent and toggleBtn.Image ~= TOGGLE_FALLBACK_ASSET_ID then
 			toggleBtn.Image = TOGGLE_FALLBACK_ASSET_ID
-			task.wait(0.8)
-			if toggleBtn.Parent and (not toggleBtn.IsLoaded or toggleBtn.ContentImageSize == Vector2.zero) then
-				fallbackLbl.Visible = true
-			else
-				fallbackLbl.Visible = false
-			end
+			task.wait(1.0)
+		end
+		if toggleBtn.Parent then
+			fallbackLbl.Visible = not (toggleBtn.IsLoaded and toggleBtn.ContentImageSize ~= Vector2.zero)
 		end
 	end)
 
@@ -1712,7 +1724,6 @@ local function CheckBossSeaMismatch(targetName, immediate)
 	return false
 end
 
--- Auto-updating ESP System
 local espFolder = Instance.new("Folder")
 espFolder.Name = "TawxmESP"
 espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui")
@@ -1809,7 +1820,6 @@ task.spawn(function()
 	end
 end)
 
--- Hop & Server Fetch
 local function NormalizeServerEntry(s)
 	if type(s) ~= "table" then return nil end
 	local jobId = s.jobid or s.jobId or s.id or s.guid
@@ -2260,7 +2270,6 @@ if Fluent then
 		Players.PlayerAdded:Connect(UpdateServerStatusTab)
 		Players.PlayerRemoving:Connect(UpdateServerStatusTab)
 
-		-- Auto Hop Tab
 		Tabs.Hop:AddDropdown("HopTarget", {
 			Title = "Hop Target", Values = HopTargets, Multi = false, Default = Config.HopTarget,
 			Callback = function(v)
@@ -2281,7 +2290,6 @@ if Fluent then
 			end,
 		})
 
-		-- Manual Hop Tab
 		local manualServerMap, selectedManualLabel, ServerDropdown = {}, nil, nil
 		local function RefreshManualServers(targetName)
 			local tName = tostring(targetName or Config.ManualTarget or "Dough King")
@@ -2314,7 +2322,6 @@ if Fluent then
 			end,
 		})
 
-		-- Farm Tab
 		local SecFarm = Tabs.Farm:AddSection("Farm")
 		UI_Toggles.AutoFarmTarget = SecFarm:AddToggle("AutoFarmTarget", {
 			Title = "Auto Farm Target", Default = Config.AutoFarmTarget,
@@ -2348,13 +2355,11 @@ if Fluent then
 		UI_Toggles.AutoBuyHakiColor = SecHaki:AddToggle("AutoBuyHakiColor", { Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor, Callback = function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0; SaveConfig() end })
 		SecHaki:AddButton({ Title = "Fly Barista & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
 
-		-- ESP Tab
 		local SecEsp = Tabs.ESP:AddSection("ESP")
 		UI_Toggles.EspPlayers = SecEsp:AddToggle("EspPlayers", { Title = "Player ESP", Default = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); SaveConfig(); RefreshESP() end })
 		UI_Toggles.EspBosses = SecEsp:AddToggle("EspBosses", { Title = "Boss ESP", Default = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); SaveConfig(); RefreshESP() end })
 		UI_Toggles.EspMirageGear = SecEsp:AddToggle("EspMirageGear", { Title = "Mirage & Gear ESP", Default = Config.EspMirageGear, Callback = function(v) Config.EspMirageGear = (v == true); SaveConfig(); RefreshESP() end })
 
-		-- Setting Tab
 		local SecSetting = Tabs.Setting:AddSection("Travel & Combat")
 		UI_Toggles.AutoLoadScript = SecSetting:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SaveConfig(); SyncAutoLoadQueue() end })
 		UI_Toggles.UseIslandPortals = SecSetting:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); SaveConfig() end })
@@ -2379,7 +2384,6 @@ if Fluent then
 	end
 end
 
--- Khôi phục các vòng lặp/hop nếu config đã bật từ server trước
 SyncAutoLoadQueue()
 if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end
 if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end
@@ -2442,7 +2446,6 @@ task.spawn(function()
 	end
 end)
 
--- Double Damage: chỉ luân chuyển Melee <-> Fruit
 local doubleDmgState = { lastSwapAt = 0, phase = "Melee" }
 local function StepDoubleDamage()
 	if not Config.DoubleDamage or not Config.FastAttack then return end
