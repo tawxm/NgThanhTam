@@ -45,6 +45,7 @@ local BOAT_MAX_FLY = 12
 local WATER_SURFACE_Y = 0.0
 local HOP_CHECK_SECONDS = 5
 local NOTICE_TTL = 2.0
+local STUDS_PER_METER = 3.5714
 
 local CONG = {
 	SeaToHydra   = Vector3.new(-5027.0, 317.0, -3206.7),
@@ -1322,6 +1323,38 @@ local function FlyBoatTo(goal, maxSec)
 	return false
 end
 
+local function CollectRockObstacles(originPos, maxDist)
+	local rocks = {}
+	local function scanFolder(folder)
+		if not folder then return end
+		for _, obj in ipairs(folder:GetDescendants()) do
+			if obj:IsA("BasePart") and obj.CanCollide then
+				local n = string.lower(obj.Name)
+				local isRock = n:find("rock", 1, true) or n:find("boulder", 1, true) or n:find("stone", 1, true) or n:find("cliff", 1, true)
+				if isRock then
+					local d = (obj.Position - originPos).Magnitude
+					if d <= maxDist then
+						local rad = math.max(obj.Size.X, obj.Size.Z) * 0.55 + 24
+						table.insert(rocks, { pos = obj.Position, radius = rad, dist = d })
+					end
+				end
+			end
+		end
+	end
+	scanFolder(workspace:FindFirstChild("_WorldOrigin"))
+	scanFolder(workspace:FindFirstChild("SeaEvents"))
+	local map = workspace:FindFirstChild("Map")
+	if map then
+		for _, child in ipairs(map:GetChildren()) do
+			local n = string.lower(child.Name)
+			if n:find("rock", 1, true) or n:find("boulder", 1, true) or n:find("ghost", 1, true) then
+				scanFolder(child)
+			end
+		end
+	end
+	return rocks
+end
+
 local function SteerBoatSmart(boat, cf, goal)
 	local flatFwd = cf.LookVector * Vector3.new(1, 0, 1)
 	local fwd = flatFwd.Magnitude > 0.01 and flatFwd.Unit or OUT_DIR
@@ -1341,7 +1374,7 @@ local function SteerBoatSmart(boat, cf, goal)
 			for _, m in ipairs(folder:GetChildren()) do
 				if m:IsA("Model") then
 					local rel = (m:GetPivot().Position - cf.Position) * Vector3.new(1, 0, 1)
-					if rel.Magnitude > 1 and rel.Magnitude < 1200 then
+					if rel.Magnitude > 1 and rel.Magnitude < 1250 then
 						table.insert(threats, { vec = rel, dist = rel.Magnitude })
 					end
 				end
@@ -1349,30 +1382,48 @@ local function SteerBoatSmart(boat, cf, goal)
 		end
 	end
 
-	local best, bestScore, bestClear = 0, -math.huge, 960
-	for angle = -150, 150, 10 do
+	local rocks = CollectRockObstacles(cf.Position, 1150)
+
+	local best, bestScore, bestClear = 0, -math.huge, 980
+	for angle = -165, 165, 10 do
 		local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(fwd)
-		local side = Vector3.new(-dir.Z, 0, dir.X) * 34
-		local clear = 960
-		for _, off in ipairs({ -1.4, -0.8, -0.35, 0, 0.35, 0.8, 1.4 }) do
-			local hit = workspace:Raycast(cf.Position + side * off + Vector3.new(0, 6, 0), dir * 960, params)
+		local side = Vector3.new(-dir.Z, 0, dir.X) * 38
+		local clear = 980
+		for _, off in ipairs({ -1.5, -0.9, -0.4, 0, 0.4, 0.9, 1.5 }) do
+			local hit = workspace:Raycast(cf.Position + side * off + Vector3.new(0, 6, 0), dir * 980, params)
 			if hit then clear = math.min(clear, hit.Distance) end
 		end
+
+		local rockPenalty = 0
+		for _, rk in ipairs(rocks) do
+			local toRock = (rk.pos - cf.Position) * Vector3.new(1, 0, 1)
+			local proj = toRock:Dot(dir)
+			if proj > 0 and proj < 1150 then
+				local perp = (toRock - dir * proj).Magnitude
+				if perp < rk.radius then
+					local severity = (rk.radius - perp) / rk.radius
+					rockPenalty += severity * (1250 - proj) / 75
+					if proj < 380 then rockPenalty += 6.5 end
+				end
+			end
+		end
+
 		local threatPenalty = 0
 		for _, t in ipairs(threats) do
 			local toward = dir:Dot(t.vec.Unit)
 			if toward > 0.25 then
-				threatPenalty += toward * (1200 - t.dist) / 110
+				threatPenalty += toward * (1250 - t.dist) / 105
 			end
 		end
+
 		local align = dir:Dot(want)
-		local score = (clear / 960) * 3.2 + align * 1.9 - math.abs(angle - BoatNav.lastAngle) / 420 - threatPenalty
-		if clear < 220 then score -= 8.0 end
-		if align < -0.55 then score -= 2.5 end
+		local score = (clear / 980) * 3.4 + align * 1.9 - math.abs(angle - BoatNav.lastAngle) / 450 - rockPenalty - threatPenalty
+		if clear < 240 then score -= 8.5 end
+		if align < -0.65 then score -= 2.2 end
 		if score > bestScore then best, bestScore, bestClear = angle, score, clear end
 	end
 	BoatNav.lastAngle = best
-	return math.clamp(-best / 36, -1, 1), bestClear
+	return math.clamp(-best / 34, -1, 1), bestClear
 end
 
 function BoatNav.RunLoop()
@@ -1440,15 +1491,15 @@ function BoatNav.RunLoop()
 					local turn, clear = SteerBoatSmart(boat, seat.CFrame, goal)
 					local now = os.clock()
 					if not lastPos then lastPos, lastCheck = seat.Position, now end
-					if now - lastCheck > 3.2 then
+					if now - lastCheck > 3.0 then
 						if (seat.Position - lastPos).Magnitude < 24 then reverseUntil = now + 2.8 end
 						lastPos, lastCheck = seat.Position, now
 					end
-					if now < reverseUntil or clear < 110 then
-						BoatNav.throttle, BoatNav.steer = -1, math.clamp(-turn * 1.35, -1, 1)
+					if now < reverseUntil or clear < 120 then
+						BoatNav.throttle, BoatNav.steer = -1, math.clamp(-turn * 1.4, -1, 1)
 						questStatusLabel = "Avoiding Obstacle / Reversing Boat"
 					else
-						BoatNav.throttle, BoatNav.steer = (clear < 220) and 0.55 or 1, turn
+						BoatNav.throttle, BoatNav.steer = (clear < 240) and 0.55 or 1, turn
 						questStatusLabel = "Driving Boat to Mirage Island"
 					end
 					SetTopBarStatus(questStatusLabel, 3)
@@ -1839,16 +1890,23 @@ local function ClearESP()
 	end
 end
 
+local function FormatDistanceMeters(fromPos, toPos)
+	local studs = (toPos - fromPos).Magnitude
+	local meters = math.max(0, math.round(studs / STUDS_PER_METER))
+	return tostring(meters) .. "m"
+end
+
 local function AttachESP(key, adornee, text, color)
 	if not CharNav.IsAlive(adornee) then return end
 	local gui = espObjects[key]
 	if not gui or not gui.Parent then
 		gui = Instance.new("BillboardGui")
-		gui.Name = "EspTag"; gui.AlwaysOnTop = true; gui.Size = UDim2.fromOffset(140, 20)
-		gui.StudsOffset = Vector3.new(0, 3.5, 0); gui.Parent = espFolder
+		gui.Name = "EspTag"; gui.AlwaysOnTop = true; gui.MaxDistance = 20000
+		gui.Size = UDim2.fromOffset(170, 22); gui.StudsOffset = Vector3.new(0, 3.5, 0)
+		gui.Parent = espFolder
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = "Lbl"; lbl.Size = UDim2.fromScale(1, 1); lbl.BackgroundTransparency = 1
-		lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 10; lbl.TextStrokeTransparency = 0.25
+		lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 11; lbl.TextStrokeTransparency = 0.2
 		lbl.Parent = gui
 		espObjects[key] = gui
 	end
@@ -1861,14 +1919,15 @@ local function RefreshESP()
 	if not Config.EspPlayers and not Config.EspBosses and not Config.EspMirageGear then ClearESP(); return end
 	local seen = {}
 	local _, _, myHrp = CharNav.GetState()
-	local myPos = myHrp and myHrp.Position or Vector3.zero
+	local cam = workspace.CurrentCamera
+	local originPos = (myHrp and myHrp.Position) or (cam and cam.CFrame.Position) or Vector3.zero
 	if Config.EspPlayers then
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= LocalPlayer and plr.Character then
 				local hrp, hum = CharNav.GetHRP(plr.Character), plr.Character:FindFirstChildOfClass("Humanoid")
 				if hrp and hum and hum.Health > 0 then
 					local k = "P_" .. plr.UserId; seen[k] = true
-					AttachESP(k, hrp, string.format("%s [%dm]", plr.Name, math.floor((hrp.Position - myPos).Magnitude)), Color3.fromRGB(255, 90, 90))
+					AttachESP(k, hrp, string.format("%s [%s]", plr.Name, FormatDistanceMeters(originPos, hrp.Position)), Color3.fromRGB(255, 90, 90))
 				end
 			end
 		end
@@ -1878,22 +1937,23 @@ local function RefreshESP()
 			local hrp, alive = FindLiveBoss(b.Name)
 			if alive and hrp then
 				local k = "B_" .. b.Name; seen[k] = true
-				AttachESP(k, hrp, string.format("%s [%dm]", b.Name, math.floor((hrp.Position - myPos).Magnitude)), Color3.fromRGB(250, 204, 21))
+				AttachESP(k, hrp, string.format("%s [%s]", b.Name, FormatDistanceMeters(originPos, hrp.Position)), Color3.fromRGB(250, 204, 21))
 			end
 		end
 	end
 	if Config.EspMirageGear then
 		local isl = FindMirageIsland()
 		if isl then
-			local part = isl:FindFirstChildWhichIsA("BasePart", true)
-			if part then
+			local pivotPos = isl:GetPivot().Position
+			local anchor = isl:FindFirstChildWhichIsA("BasePart", true)
+			if anchor then
 				local k = "M_Island"; seen[k] = true
-				AttachESP(k, part, string.format("Mirage [%dm]", math.floor((isl:GetPivot().Position - myPos).Magnitude)), Color3.fromRGB(56, 189, 248))
+				AttachESP(k, anchor, string.format("Mirage [%s]", FormatDistanceMeters(originPos, pivotPos)), Color3.fromRGB(56, 189, 248))
 			end
 			local gear = FindBlueGear(isl)
 			if gear then
 				local gk = "M_Gear"; seen[gk] = true
-				AttachESP(gk, gear, string.format("Gear [%dm]", math.floor((gear.Position - myPos).Magnitude)), Color3.fromRGB(34, 211, 238))
+				AttachESP(gk, gear, string.format("Gear [%s]", FormatDistanceMeters(originPos, gear.Position)), Color3.fromRGB(34, 211, 238))
 			end
 		end
 	end
@@ -1908,7 +1968,7 @@ Players.PlayerRemoving:Connect(function(plr)
 end)
 
 task.spawn(function()
-	while Core.Alive() do task.wait(0.8); pcall(RefreshESP) end
+	while Core.Alive() do task.wait(0.25); pcall(RefreshESP) end
 end)
 
 local TopHudLabel = nil
