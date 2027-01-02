@@ -95,8 +95,8 @@ local Config = {
 	AutoHop = false,
 	HopTarget = "Dough King",
 	ManualTarget = "Dough King",
-	HopDelay = 4,
-	HopSearchTimeout = 6,
+	HopDelay = 2,
+	HopSearchTimeout = 5,
 
 	JoinTeam = "Marines",
 	AutoFarmTarget = false,
@@ -161,11 +161,16 @@ local function DestroyOldUI()
 	pcall(function()
 		for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
 			if typeof(root) == "Instance" then
-				for _, name in ipairs({ "TawxmTopBar", "TawxmESP", "AutoThuyen", "TawxmFallbackUI", "Fluent" }) do
-					for _, obj in ipairs(root:GetChildren()) do
-						if obj.Name == name or (obj:IsA("ScreenGui") and tostring(obj:GetAttribute("TawxmUI")) == "1") then
-							pcall(function() obj:Destroy() end)
-						end
+				for _, obj in ipairs(root:GetDescendants()) do
+					if obj:IsA("ScreenGui") and (
+						obj.Name == "TawxmTopBar"
+						or obj.Name == "TawxmESP"
+						or obj.Name == "AutoThuyen"
+						or obj.Name == "TawxmFallbackUI"
+						or obj.Name == "Fluent"
+						or tostring(obj:GetAttribute("TawxmUI")) == "1"
+					) then
+						pcall(function() obj:Destroy() end)
 					end
 				end
 			end
@@ -228,9 +233,9 @@ function Core.HttpGet(url)
 	local ok2, raw2 = pcall(function() return game:HttpGet(url) end)
 	if ok2 and type(raw2) == "string" and raw2 ~= "" then return raw2 end
 	for _, fn in ipairs({
-		type(syn) == "table" and syn.request,
-		type(http) == "table" and http.request,
 		request,
+		type(http) == "table" and http.request,
+		type(syn) == "table" and syn.request,
 		http_request,
 	}) do
 		if type(fn) == "function" then
@@ -652,8 +657,8 @@ local function PushNotice(txt, dur, priority)
 	if s == "" then return end
 	local now = os.clock()
 	local prio = tonumber(priority) or 10
-	local ttl = math.clamp(tonumber(dur) or NOTICE_TTL, 0.5, NOTICE_TTL)
-	if s == lastNoticeKey and (now - lastNoticeAt) < 1.1 then return end
+	local ttl = math.clamp(tonumber(dur) or NOTICE_TTL, 0.5, 4.0)
+	if s == lastNoticeKey and (now - lastNoticeAt) < 1.0 then return end
 	lastNoticeKey, lastNoticeAt = s, now
 	if not activeNoticeText or now >= activeNoticeUntil then
 		activeNoticeText = s
@@ -678,7 +683,7 @@ local function SetHopNotice(txt, dur, priority)
 	local s = tostring(txt or "")
 	if s ~= "" then
 		hopOverrideText = s
-		hopOverrideUntil = os.clock() + math.clamp(tonumber(dur) or NOTICE_TTL, 0.5, NOTICE_TTL)
+		hopOverrideUntil = os.clock() + math.clamp(tonumber(dur) or NOTICE_TTL, 0.5, 4.0)
 	end
 	PushNotice(s, dur or NOTICE_TTL, priority or 20)
 end
@@ -971,13 +976,18 @@ local function FetchServersForTarget(targetName, forceFresh)
 			end
 		end
 	end
+	table.sort(entries, function(a, b)
+		local pa, pb = tonumber(a.players) or 12, tonumber(b.players) or 12
+		if pa ~= pb then return pa < pb end
+		return tostring(a.jobId) < tostring(b.jobId)
+	end)
 	lastServerCountCache = #entries
 	return entries
 end
 
 local function FetchRobloxFallbackServer()
-	local cursor = ""
-	for _ = 1, 2 do
+	local cursor, bestId, bestPlayers = "", nil, math.huge
+	for _ = 1, 3 do
 		local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s", game.PlaceId, cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or "")
 		local raw = Core.HttpGet(url)
 		if not raw then break end
@@ -985,12 +995,17 @@ local function FetchRobloxFallbackServer()
 		if not okDec or type(data) ~= "table" or type(data.data) ~= "table" then break end
 		for _, s in ipairs(data.data) do
 			local id = s.id
-			if type(id) == "string" and id ~= game.JobId and (tonumber(s.playing) or 12) < (tonumber(s.maxPlayers) or 12) and not tried[id] then return id end
+			local pl = tonumber(s.playing) or 12
+			local mx = tonumber(s.maxPlayers) or 12
+			if type(id) == "string" and id ~= game.JobId and pl < mx and not tried[id] and pl < bestPlayers then
+				bestPlayers = pl
+				bestId = id
+			end
 		end
 		cursor = type(data.nextPageCursor) == "string" and data.nextPageCursor or ""
-		if cursor == "" then break end
+		if cursor == "" or bestId then break end
 	end
-	return nil
+	return bestId
 end
 
 local function FetchServer(targetName, forceFresh)
@@ -1032,7 +1047,7 @@ end
 local function SkipFailedJobAndHop(reason)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer, queuedForCurrentTeleport = false, false, false, false
-	noServerRetryAt = os.clock() + 5
+	noServerRetryAt = os.clock() + HOP_CHECK_SECONDS
 	checkMissingSince = os.clock()
 	lastHopTry = 0
 	hopGeneration = hopGeneration + 1
@@ -1056,7 +1071,7 @@ local function TeleportToJobId(jobId, labelText)
 	if not teleOk then
 		pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
 	end
-	task.delay(8, function() if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop Timeout, Retrying Next JobId") end end)
+	task.delay(7, function() if hopInFlight and myGen == hopGeneration then SkipFailedJobAndHop("Hop Timeout, Retrying Next JobId") end end)
 	return true
 end
 
@@ -1077,12 +1092,12 @@ local function HopToServer(targetName, immediate)
 		attempt = attempt + 1
 		jobId, svCount = FetchServer(targetName, useFresh or attempt > 1)
 		if jobId then break end
-		task.wait(0.8)
+		task.wait(0.6)
 	end
 	if myGen ~= hopGeneration then hopInFlight, busy = false, false; return false end
 	if not jobId then
-		SetHopNotice("No server " .. targetName, NOTICE_TTL, 35)
-		noServerRetryAt = os.clock() + 5
+		SetHopNotice("No server " .. targetName, 3.0, 35)
+		noServerRetryAt = os.clock() + HOP_CHECK_SECONDS
 		checkMissingSince = os.clock()
 		forceFreshNextHop = true
 		hopAttemptedThisServer, hopInFlight, busy = false, false, false; return false
@@ -1326,7 +1341,7 @@ local function SteerBoatSmart(boat, cf, goal)
 			for _, m in ipairs(folder:GetChildren()) do
 				if m:IsA("Model") then
 					local rel = (m:GetPivot().Position - cf.Position) * Vector3.new(1, 0, 1)
-					if rel.Magnitude > 1 and rel.Magnitude < 950 then
+					if rel.Magnitude > 1 and rel.Magnitude < 1200 then
 						table.insert(threats, { vec = rel, dist = rel.Magnitude })
 					end
 				end
@@ -1334,28 +1349,30 @@ local function SteerBoatSmart(boat, cf, goal)
 		end
 	end
 
-	local best, bestScore, bestClear = 0, -math.huge, 780
-	for angle = -135, 135, 15 do
+	local best, bestScore, bestClear = 0, -math.huge, 960
+	for angle = -150, 150, 10 do
 		local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(fwd)
-		local side = Vector3.new(-dir.Z, 0, dir.X) * 26
-		local clear = 780
-		for _, off in ipairs({ -1.2, -0.5, 0, 0.5, 1.2 }) do
-			local hit = workspace:Raycast(cf.Position + side * off + Vector3.new(0, 5, 0), dir * 780, params)
+		local side = Vector3.new(-dir.Z, 0, dir.X) * 34
+		local clear = 960
+		for _, off in ipairs({ -1.4, -0.8, -0.35, 0, 0.35, 0.8, 1.4 }) do
+			local hit = workspace:Raycast(cf.Position + side * off + Vector3.new(0, 6, 0), dir * 960, params)
 			if hit then clear = math.min(clear, hit.Distance) end
 		end
 		local threatPenalty = 0
 		for _, t in ipairs(threats) do
 			local toward = dir:Dot(t.vec.Unit)
-			if toward > 0.35 then
-				threatPenalty += toward * (950 - t.dist) / 140
+			if toward > 0.25 then
+				threatPenalty += toward * (1200 - t.dist) / 110
 			end
 		end
-		local score = (clear / 780) * 2.6 + dir:Dot(want) * 1.6 - math.abs(angle - BoatNav.lastAngle) / 360 - threatPenalty
-		if clear < 140 then score -= 5.0 end
+		local align = dir:Dot(want)
+		local score = (clear / 960) * 3.2 + align * 1.9 - math.abs(angle - BoatNav.lastAngle) / 420 - threatPenalty
+		if clear < 220 then score -= 8.0 end
+		if align < -0.55 then score -= 2.5 end
 		if score > bestScore then best, bestScore, bestClear = angle, score, clear end
 	end
 	BoatNav.lastAngle = best
-	return math.clamp(-best / 42, -1, 1), bestClear
+	return math.clamp(-best / 36, -1, 1), bestClear
 end
 
 function BoatNav.RunLoop()
@@ -1370,8 +1387,8 @@ function BoatNav.RunLoop()
 			local _, hum, hrp = CharNav.GetState()
 			if not mirage then
 				BoatNav.throttle, BoatNav.steer = 0, 0
-				questStatusLabel = "Waiting for Mirage Island to Spawn"
-				SetTopBarStatus(questStatusLabel, 3)
+				questStatusLabel = "No mirage island"
+				SetHopNotice("No mirage island", 3.0, 25)
 				task.wait(1)
 			elseif hrp and (mirage:GetPivot().Position - hrp.Position).Magnitude <= 950 then
 				BoatNav.throttle, BoatNav.steer = 0, 0
@@ -1423,19 +1440,19 @@ function BoatNav.RunLoop()
 					local turn, clear = SteerBoatSmart(boat, seat.CFrame, goal)
 					local now = os.clock()
 					if not lastPos then lastPos, lastCheck = seat.Position, now end
-					if now - lastCheck > 4 then
-						if (seat.Position - lastPos).Magnitude < 20 then reverseUntil = now + 3 end
+					if now - lastCheck > 3.2 then
+						if (seat.Position - lastPos).Magnitude < 24 then reverseUntil = now + 2.8 end
 						lastPos, lastCheck = seat.Position, now
 					end
-					if now < reverseUntil or clear < 65 then
-						BoatNav.throttle, BoatNav.steer = -1, -turn
+					if now < reverseUntil or clear < 110 then
+						BoatNav.throttle, BoatNav.steer = -1, math.clamp(-turn * 1.35, -1, 1)
 						questStatusLabel = "Avoiding Obstacle / Reversing Boat"
 					else
-						BoatNav.throttle, BoatNav.steer = 1, turn
+						BoatNav.throttle, BoatNav.steer = (clear < 220) and 0.55 or 1, turn
 						questStatusLabel = "Driving Boat to Mirage Island"
 					end
 					SetTopBarStatus(questStatusLabel, 3)
-					task.wait(0.15)
+					task.wait(0.12)
 				end
 			end
 		end
@@ -1626,7 +1643,7 @@ local function StepCastleRaid(dt, allowHop)
 		SetTopBarStatus(questStatusLabel, 3)
 		return
 	end
-	if not hopInFlight and not busy and (now - lastRaidHopAt) >= 6 then
+	if not hopInFlight and not busy and (now - lastRaidHopAt) >= 5 then
 		lastRaidHopAt = now
 		SetHopNotice("Hop to JobId: Searching Raid Castle", NOTICE_TTL, 35)
 		task.spawn(function()
@@ -1636,7 +1653,7 @@ local function StepCastleRaid(dt, allowHop)
 				TeleportToJobId(jobId, "Hop to JobId: " .. jobId .. " (" .. tostring(svCount) .. " sv)")
 			else
 				raidMissingSince = os.clock()
-				SetHopNotice("No server Raid Castle", NOTICE_TTL, 35)
+				SetHopNotice("No server Raid Castle", 3.0, 35)
 			end
 		end)
 	end
@@ -1656,7 +1673,7 @@ local function HopEliteBrowser()
 				if id ~= game.JobId and not tried[id] and type(info) == "table" and (info.Count or 12) < 11 then
 					tried[id] = true; SetHopNotice("Hop to JobId: " .. id, NOTICE_TTL, 50)
 					pcall(Core.SaveConfig); SyncAutoLoadQueue()
-					pcall(function() browser:InvokeServer("teleport", id) end); task.wait(8)
+					pcall(function() browser:InvokeServer("teleport", id) end); task.wait(7)
 				end
 				if not Config.AutoYamaHop then return end
 			end
@@ -1702,7 +1719,7 @@ local function RunAutoYamaLoop()
 					EnableArmamentHaki(); AttackEngine.AttackModel(foundModel, foundRoot, Config.Range)
 				end
 			else
-				questStatusLabel = "Elite (" .. progress .. "/30)"; SetTopBarStatus(questStatusLabel, 3); task.wait(8)
+				questStatusLabel = "Elite (" .. progress .. "/30)"; SetTopBarStatus(questStatusLabel, 3); task.wait(6)
 				if Config.AutoYamaHop then HopEliteBrowser() end
 			end
 		end
@@ -1725,7 +1742,7 @@ local function HopToIndraTushita()
 				SetHopNotice("Found " .. tostring(cnt) .. " Server", NOTICE_TTL, 45)
 				SetHopNotice("Hop to JobId: " .. tostring(s.jobid) .. " (" .. tostring(cnt) .. " sv)", NOTICE_TTL, 50)
 				pcall(Core.SaveConfig); SyncAutoLoadQueue()
-				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(8)
+				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(7)
 			end
 		end
 	end
@@ -1736,7 +1753,7 @@ local function HopToIndraTushita()
 		SetHopNotice("Hop to JobId: " .. randomJob .. " (1 sv)", NOTICE_TTL, 50)
 		pcall(Core.SaveConfig); SyncAutoLoadQueue()
 		pcall(function() browser:InvokeServer("teleport", randomJob) end)
-		task.wait(8)
+		task.wait(7)
 	else
 		task.wait(5)
 	end
@@ -1796,7 +1813,7 @@ local function StepAutoPullLever(dt)
 	end
 	if leverState.pulled then SetToggleValue("AutoPullLever", false); return end
 	local island = FindMirageIsland()
-	if not island then questStatusLabel = "Waiting for Mirage Island"; SetTopBarStatus(questStatusLabel, 3); return end
+	if not island then questStatusLabel = "No mirage island"; SetHopNotice("No mirage island", 3.0, 25); return end
 	local gear = FindBlueGear(island)
 	if gear then CharNav.GlideTo(gear.Position, "Tween To Blue Gear", dt, true, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end); return end
 	local reached = CharNav.GlideTo(island:GetPivot().Position + Vector3.new(0, 80, 0), "Tween To Mirage", dt, true, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end)
@@ -1903,7 +1920,7 @@ do
 
 	local toggleBtn = Instance.new("ImageButton")
 	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5)
-	toggleBtn.Position = UDim2.new(0, 8, 0.5, 0); toggleBtn.Size = UDim2.fromOffset(50, 50)
+	toggleBtn.Position = UDim2.new(0, 8, 0.5, 0); toggleBtn.Size = UDim2.fromOffset(58, 58)
 	toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36); toggleBtn.AutoButtonColor = false
 	toggleBtn.ScaleType = Enum.ScaleType.Crop; toggleBtn.Active = true; toggleBtn.ZIndex = 5
 	toggleBtn.Image = TOGGLE_BUTTON_TEXTURE; toggleBtn.Parent = sg
@@ -1917,7 +1934,7 @@ do
 		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(202, 138, 4)), ColorSequenceKeypoint.new(0.35, Color3.fromRGB(250, 204, 21)),
 		ColorSequenceKeypoint.new(0.70, Color3.fromRGB(254, 240, 138)), ColorSequenceKeypoint.new(1.00, Color3.fromRGB(202, 138, 4)),
 	})
-	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 1.8; btnStroke.Color = Color3.new(1, 1, 1); btnStroke.Parent = toggleBtn
+	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 2.0; btnStroke.Color = Color3.new(1, 1, 1); btnStroke.Parent = toggleBtn
 	local borderGrad = Instance.new("UIGradient"); borderGrad.Color = idleGrad; borderGrad.Parent = btnStroke
 
 	local frame = Instance.new("Frame"); frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0)
@@ -1961,11 +1978,24 @@ do
 			activeInput = input; dragStart = input.Position; btnStart = toggleBtn.Position; isDragging = false
 		end
 	end)
-	UserInputService.InputChanged:Connect(function(input)
-		if activeInput and input == activeInput then
+	toggleBtn.InputChanged:Connect(function(input)
+		if activeInput and input == activeInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
-			if not isDragging and delta.Magnitude >= 5 then isDragging = true end
+			if not isDragging and delta.Magnitude >= 6 then isDragging = true end
 			if isDragging then toggleBtn.Position = UDim2.new(btnStart.X.Scale, btnStart.X.Offset + delta.X, btnStart.Y.Scale, btnStart.Y.Offset + delta.Y) end
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if activeInput and input == activeInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			if not isDragging and delta.Magnitude >= 6 then isDragging = true end
+			if isDragging then toggleBtn.Position = UDim2.new(btnStart.X.Scale, btnStart.X.Offset + delta.X, btnStart.Y.Scale, btnStart.Y.Offset + delta.Y) end
+		end
+	end)
+	toggleBtn.InputEnded:Connect(function(input)
+		if activeInput and input == activeInput then
+			local wasDragging = isDragging; activeInput = nil; isDragging = false
+			if not wasDragging then pcall(ToggleWindowUI) end
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
@@ -2001,13 +2031,28 @@ local function LoadRemoteLua(url)
 end
 
 local Fluent = LoadRemoteLua("https://cdn.rblxscripts.net/ui-libraries/fluent/5a7c879f7d0e7454.lua")
-local statusParagraphs, Window, fallbackFrame = {}, nil, nil
+local statusParagraphs, Window, fallbackFrame, uiVisible = {}, nil, nil, true
 if Fluent and type(Fluent.CreateWindow) == "function" then
 	local okWin, win = pcall(function()
-		return Fluent:CreateWindow({ Title = "tawxm", SubTitle = "NgThanhTam", TabWidth = 116, Size = UDim2.fromOffset(435, 330), Acrylic = false, Theme = "Dark", MinimizeKey = Enum.KeyCode.LeftControl })
+		return Fluent:CreateWindow({ Title = "tawxm", SubTitle = "NgThanhTam", TabWidth = 108, Size = UDim2.fromOffset(405, 300), Acrylic = false, Theme = "Dark", MinimizeKey = Enum.KeyCode.LeftControl })
 	end)
 	if okWin and win then Window = win end
 end
+
+local function TagFluentScreenGui()
+	pcall(function()
+		for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
+			if typeof(root) == "Instance" then
+				for _, obj in ipairs(root:GetChildren()) do
+					if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and obj.Name ~= "TawxmFallbackUI" then
+						obj:SetAttribute("TawxmUI", "1")
+					end
+				end
+			end
+		end
+	end)
+end
+TagFluentScreenGui()
 
 if Window then
 	local Options = Fluent.Options or {}
@@ -2101,7 +2146,10 @@ if Window then
 		AddDropdown(Tabs.Farm, "SelectedHakiColor", "Haki Color", HakiColorOptions, Config.SelectedHakiColor, function(v) Config.SelectedHakiColor = tostring(v or Config.SelectedHakiColor); lastDealerCheck = 0; Core.MarkConfigDirty(false) end)
 		AddToggle(Tabs.Farm, "AutoBuyHakiColor", "Auto Buy Haki Color", Config.AutoBuyHakiColor, function(v) Config.AutoBuyHakiColor = v; lastDealerCheck = 0; lastBuyInvoke = 0; Core.MarkConfigDirty(false); if v then task.spawn(RunAutoBuyHakiLoop) end end)
 		pcall(function() Tabs.Farm:AddButton({ Title = "Fly To Barista Cousin & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHaki(0.05, true) end) end }) end)
-		AddToggle(Tabs.Farm, "TweenToMirage", "Tween To Mirage Island", Config.TweenToMirage, function(v) Config.TweenToMirage = v; Core.MarkConfigDirty(false); BoatNav.Sync() end)
+		AddToggle(Tabs.Farm, "TweenToMirage", "Tween To Mirage Island", Config.TweenToMirage, function(v)
+			Config.TweenToMirage = v; Core.MarkConfigDirty(false); BoatNav.Sync()
+			if v and not FindMirageIsland() then SetHopNotice("No mirage island", 3.0, 25) end
+		end)
 	end
 
 	if Tabs.ESP then
@@ -2135,13 +2183,32 @@ if Window then
 	pcall(function() Window:SelectTab(1) end)
 else
 	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false; sg.Parent = Core.GetGuiParent()
-	local box = Instance.new("Frame"); box.Size = UDim2.fromOffset(240, 160); box.Position = UDim2.new(0, 68, 0.5, -80); box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Parent = sg
+	local box = Instance.new("Frame"); box.Size = UDim2.fromOffset(230, 150); box.Position = UDim2.new(0, 76, 0.5, -75); box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Parent = sg
 	fallbackFrame = box
 end
 
 ToggleWindowUI = function()
-	if fallbackFrame then fallbackFrame.Visible = not fallbackFrame.Visible
-	elseif Window and Window.Minimize then pcall(function() Window:Minimize() end) end
+	uiVisible = not uiVisible
+	if fallbackFrame then
+		fallbackFrame.Visible = uiVisible
+		return
+	end
+	local toggledAny = false
+	pcall(function()
+		for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
+			if typeof(root) == "Instance" then
+				for _, obj in ipairs(root:GetDescendants()) do
+					if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and (tostring(obj:GetAttribute("TawxmUI")) == "1" or obj.Name == "Fluent") then
+						obj.Enabled = uiVisible
+						toggledAny = true
+					end
+				end
+			end
+		end
+	end)
+	if not toggledAny and Window and Window.Minimize then
+		pcall(function() Window:Minimize() end)
+	end
 end
 
 local function FormatHMS(sec)
@@ -2197,7 +2264,11 @@ task.spawn(function()
 		if isEvent or isIsland then eventOk = CheckEventOrNpcPresent(targetName) end
 		local hasTargetHere = (isBoss and isBossAlive) or ((isEvent or isIsland) and eventOk)
 		SetTopBarWorking((Config.AutoHop and not hasTargetHere) or hopInFlight or Config.AutoPirate or BoatNav.running)
-		if hasTargetHere or not Config.AutoHop or seaMismatch then checkMissingSince = nil elseif not checkMissingSince then checkMissingSince = now end
+		if hasTargetHere or not Config.AutoHop or seaMismatch then
+			checkMissingSince = nil
+		elseif not checkMissingSince then
+			checkMissingSince = now
+		end
 
 		if hopInFlight or (hopOverrideText and now < hopOverrideUntil) then
 			SetTopBarText(hopOverrideText or activeNoticeText or "tawxm")
@@ -2206,7 +2277,9 @@ task.spawn(function()
 			if remain > 0 then
 				SetTopBarText("Check Event " .. tostring(remain) .. "s")
 			elseif not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= 1 then
-				lastHopTry = now; task.spawn(function() HopToServer(targetName, false) end)
+				lastHopTry = now
+				checkMissingSince = now
+				task.spawn(function() HopToServer(targetName, false) end)
 			end
 		elseif activeNoticeText and now < activeNoticeUntil then
 			SetTopBarText(activeNoticeText)
@@ -2231,7 +2304,10 @@ RunService.Heartbeat:Connect(function(dt)
 		else
 			if CharNav.ExitCursedShipIfNeeded(dt, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end) then return end
 			local isl = FindMirageIsland()
-			if isl and (CharNav.GetState() and select(3, CharNav.GetState()).Position - isl:GetPivot().Position).Magnitude > 950 then
+			if not isl then
+				questStatusLabel = "No mirage island"
+				SetHopNotice("No mirage island", 3.0, 25)
+			elseif (CharNav.GetState() and select(3, CharNav.GetState()).Position - isl:GetPivot().Position).Magnitude > 950 then
 				CharNav.GlideTo(isl:GetPivot().Position + Vector3.new(0, 80, 0), "Tween To Mirage Island", dt, true, function(s) questStatusLabel = s; SetTopBarStatus(s, 3) end)
 			end
 		end
