@@ -84,9 +84,8 @@ local PORTAL_ROUTES = {
 	["SeaCastle->Mansion"] = { Name = "SeaToMansion", DestIsland = "Mansion", Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
 	["Mansion->SeaCastle"] = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
 	["SeaCastle->Tiki"] = { Name = "SeaToTiki", DestIsland = "Tiki", Entrance = CONG.SeaToTiki, Dest = CONG.TikiToSea },
-	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.SeaToSea },
+	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.SeaToTiki },
 }
-PORTAL_ROUTES["Tiki->SeaCastle"].Dest = CONG.SeaToTiki
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
 local TeamOptions = { "Marines", "Pirates" }
@@ -140,6 +139,17 @@ local Config = {
 local Core = {}
 function Core.Alive() return envStore.__TAWXM_GEN__ == MY_GEN end
 
+function Core.GetGuiRoots()
+	local roots = {}
+	local function add(r)
+		if typeof(r) == "Instance" and not table.find(roots, r) then table.insert(roots, r) end
+	end
+	add(LocalPlayer:FindFirstChild("PlayerGui"))
+	pcall(function() add(CoreGui) end)
+	pcall(function() if type(gethui) == "function" then add(gethui()) end end)
+	return roots
+end
+
 function Core.GetGuiParent()
 	local ok, g = pcall(function() return gethui and gethui() end)
 	if ok and typeof(g) == "Instance" then return g end
@@ -153,18 +163,22 @@ end
 
 local function DestroyOldUI()
 	pcall(function()
-		for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
-			if typeof(root) == "Instance" then
-				for _, obj in ipairs(root:GetDescendants()) do
-					if obj:IsA("ScreenGui") and (
-						obj.Name == "TawxmTopBar"
-						or obj.Name == "TawxmESP"
-						or obj.Name == "AutoThuyen"
-						or obj.Name == "TawxmFallbackUI"
-						or tostring(obj:GetAttribute("TawxmUI")) == "1"
-					) then
-						pcall(function() obj:Destroy() end)
-					end
+		if envStore.__TAWXM_SN_WINDOW__ and type(envStore.__TAWXM_SN_WINDOW__.Destroy) == "function" then
+			pcall(function() envStore.__TAWXM_SN_WINDOW__:Destroy() end)
+		end
+		envStore.__TAWXM_SN_WINDOW__ = nil
+		for _, root in ipairs(Core.GetGuiRoots()) do
+			for _, obj in ipairs(root:GetDescendants()) do
+				if obj:IsA("ScreenGui") and (
+					obj.Name == "TawxmTopBar"
+					or obj.Name == "TawxmESP"
+					or obj.Name == "AutoThuyen"
+					or obj.Name == "TawxmFallbackUI"
+					or tostring(obj:GetAttribute("TawxmUI")) == "1"
+					or string.lower(obj.Name):find("scriptnow", 1, true)
+					or string.lower(obj.Name):find("sn_toggle", 1, true)
+				) then
+					pcall(function() obj:Destroy() end)
 				end
 			end
 		end
@@ -342,11 +356,6 @@ BossTargets["rip_indra"] = true; BossSeaMap["rip_indra"] = "Sea 3"
 
 local SeaTravelArgs = { ["Sea 1"] = { "TravelMainland" }, ["Sea 2"] = { "TravelDressrosa" }, ["Sea 3"] = { "TravelZou" } }
 
--- =========================================================
--- NOTIFICATIONS:
--- - Top bar: ONLY Drive boat / Fight / Tween, resets to Idle after 5s
--- - UI Notify: Queue with auto-hide duration
--- =========================================================
 local SetTopBarText = function(_) end
 local SetTopBarWorking = function(_) end
 local ToggleWindowUI = function() end
@@ -603,9 +612,7 @@ function CharNav.EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive, onStatu
 		return false
 	end
 	if bossName == "Cake Queen" and bossAlive and targetPos then
-		if (hrp.Position - targetPos).Magnitude > CAKE_QUEEN_CALL_MAX_DIST then
-			return false
-		end
+		if (hrp.Position - targetPos).Magnitude > CAKE_QUEEN_CALL_MAX_DIST then return false end
 		local cam = workspace.CurrentCamera
 		if cam and cam.CameraType == Enum.CameraType.Scriptable then
 			if onStatus then onStatus("Cake Queen") end
@@ -678,9 +685,16 @@ local function SyncAutoLoadQueue()
 	if Config.AutoLoadScript then QueueScriptOnTeleportOnce(DEFAULT_AUTOLOAD_SCRIPT) end
 end
 
+local function PrepareForTeleport()
+	pcall(Core.SaveConfig)
+	envStore.__TAWXM_RUNNING__ = false
+	SyncAutoLoadQueue()
+	DestroyOldUI()
+end
+
 LocalPlayer.OnTeleport:Connect(function(state)
 	if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
-		pcall(Core.SaveConfig); envStore.__TAWXM_RUNNING__ = false; SyncAutoLoadQueue()
+		PrepareForTeleport()
 	end
 end)
 
@@ -956,7 +970,7 @@ local function TravelToSea(requiredSea)
 	if (now - lastSeaTravelAt) < 12 then return true end
 	lastSeaTravelAt = now; seaTravelAttempted = true
 	SetHopNotice("Moving to " .. requiredSea .. " for target", NOTICE_TTL)
-	pcall(Core.SaveConfig); SyncAutoLoadQueue()
+	PrepareForTeleport()
 	task.spawn(function() Core.InvokeCommF(table.unpack(args)) end)
 	return true
 end
@@ -986,7 +1000,7 @@ end
 
 local function TeleportToJobId(jobId, labelText)
 	if type(jobId) ~= "string" or jobId == "" or tried[jobId] then return false end
-	pcall(Core.SaveConfig); SyncAutoLoadQueue()
+	PrepareForTeleport()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
 	hopGeneration = hopGeneration + 1
 	local myGen = hopGeneration
@@ -1039,9 +1053,6 @@ local function IsFarmingActive()
 	return Config.AutoFarmTarget or Config.AutoPirate or Config.TweenToMirage or Config.AutoYamaHop or Config.AutoTushitaHop or Config.AutoPullLever
 end
 
--- =========================================================
--- ATTACK ENGINE (Melee + Fruit LeftClickRemote, Sword, Gun)
--- =========================================================
 local AttackEngine = {}
 do
 	local registerAttackRemotes, registerHitRemotes, gunRemotes = {}, {}, {}
@@ -1657,7 +1668,7 @@ local function HopEliteBrowser()
 			for id, info in pairs(list) do
 				if id ~= game.JobId and not tried[id] and type(info) == "table" and (info.Count or 12) < 11 then
 					tried[id] = true; SetHopNotice("Joining server " .. id, NOTICE_TTL)
-					pcall(Core.SaveConfig); SyncAutoLoadQueue()
+					PrepareForTeleport()
 					pcall(function() browser:InvokeServer("teleport", id) end); task.wait(7)
 				end
 				if not Config.AutoYamaHop then return end
@@ -1731,7 +1742,7 @@ local function HopToIndraTushita()
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
 				SetHopNotice("Joining server " .. tostring(s.jobid) .. " (" .. tostring(cnt) .. " found)", NOTICE_TTL)
-				pcall(Core.SaveConfig); SyncAutoLoadQueue()
+				PrepareForTeleport()
 				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(7)
 			end
 		end
@@ -1740,7 +1751,7 @@ local function HopToIndraTushita()
 	if randomJob and browser then
 		tried[randomJob] = true
 		SetHopNotice("Joining server " .. randomJob .. " (1 found)", NOTICE_TTL)
-		pcall(Core.SaveConfig); SyncAutoLoadQueue()
+		PrepareForTeleport()
 		pcall(function() browser:InvokeServer("teleport", randomJob) end); task.wait(7)
 	else
 		task.wait(5)
@@ -1897,7 +1908,7 @@ end)
 task.spawn(function() while Core.Alive() do task.wait(0.25); pcall(RefreshESP) end end)
 
 -- =========================================================
--- TOP BAR & TOGGLE BUTTON (5s Idle reset)
+-- TOP BAR & TOGGLE BUTTON (Duy nhất TawxmToggleBtn)
 -- =========================================================
 local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
@@ -1995,7 +2006,7 @@ SetTopBarText = function(txt)
 end
 
 -- =========================================================
--- SCRIPTNOW UI (English)
+-- SCRIPTNOW UI (Xóa nút toggle mặc định của ScriptNow)
 -- =========================================================
 local function LoadRemoteLua(url)
 	local raw = Core.HttpGet(url)
@@ -2006,9 +2017,31 @@ local function LoadRemoteLua(url)
 	return ok and res or nil
 end
 
-local SN = LoadRemoteLua("https://scriptnow.net/ui/v1.luau")
-if envStore.__TAWXM_SN_WINDOW__ then pcall(function() envStore.__TAWXM_SN_WINDOW__:Destroy() end) end
+local function HideBuiltinScriptNowToggle()
+	pcall(function()
+		for _, root in ipairs(Core.GetGuiRoots()) do
+			for _, obj in ipairs(root:GetDescendants()) do
+				if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and obj.Name ~= "TawxmFallbackUI" then
+					local n = string.lower(obj.Name)
+					if n:find("toggle", 1, true) and (n:find("scriptnow", 1, true) or n:find("sn", 1, true) or n:find("ui", 1, true)) then
+						obj.Enabled = false; obj:Destroy()
+					end
+				elseif (obj:IsA("ImageButton") or obj:IsA("TextButton")) and not obj:IsDescendantOf(Core.GetGuiParent():FindFirstChild("TawxmTopBar")) then
+					local gui = obj:FindFirstAncestorOfClass("ScreenGui")
+					if gui and gui.Name ~= "TawxmTopBar" and gui.Name ~= "TawxmFallbackUI" and gui.Name ~= "TawxmESP" then
+						local n = string.lower(obj.Name)
+						local isSmallCornerBtn = (obj.AbsoluteSize.X <= 72 and obj.AbsoluteSize.Y <= 72)
+						if (n:find("toggle", 1, true) or n:find("open", 1, true) or n:find("minimize", 1, true)) and isSmallCornerBtn then
+							obj.Visible = false
+						end
+					end
+				end
+			end
+		end
+	end)
+end
 
+local SN = LoadRemoteLua("https://scriptnow.net/ui/v1.luau")
 local serverAlive = true
 local Window, fallbackFrame = nil, nil
 local statusLabels = {}
@@ -2018,16 +2051,25 @@ if SN and type(SN.CreateWindow) == "function" then
 		return SN:CreateWindow({
 			Title = "tawxm", Subtitle = "NgThanhTam", ToggleKey = Enum.KeyCode.RightShift,
 			Size = UDim2.fromOffset(470, 360), Theme = "Dark", Accent = Color3.fromRGB(79, 140, 255),
-			ConfigFolder = "tawxm_HopBoss", AutoSave = true, OnClose = function() serverAlive = false end,
+			ConfigFolder = "tawxm_HopBoss", AutoSave = false, ShowToggleButton = false,
+			OnClose = function() serverAlive = false end,
 		})
 	end)
-	if okWin and win then Window = win; envStore.__TAWXM_SN_WINDOW__ = Window end
+	if okWin and win then
+		Window = win; envStore.__TAWXM_SN_WINDOW__ = Window
+		pcall(function() if type(Window.SetToggleButtonVisible) == "function" then Window:SetToggleButtonVisible(false) end end)
+		pcall(function() if type(SN.SetToggleVisible) == "function" then SN:SetToggleVisible(false) end end)
+	end
 	if type(SN.Notify) == "function" then
 		SendUINotify = function(title, content, ttl)
+			if not serverAlive or not Core.Alive() then return end
 			pcall(SN.Notify, SN, { Title = title, Content = content, Duration = ttl or NOTICE_TTL })
 		end
 	end
 end
+
+task.delay(0.3, HideBuiltinScriptNowToggle)
+task.delay(1.2, HideBuiltinScriptNowToggle)
 
 if Window then
 	local TabServer = Window:CreateTab({ Name = "Server", Icon = "info" })
@@ -2125,12 +2167,8 @@ if Window then
 		Callback = function(on)
 			Config.AutoYamaHop = on == true; Core.MarkConfigDirty(false)
 			if Config.AutoYamaHop then
-				if HasItemFromRemote("Yama", true) then
-					PushNotice("Already have Yama", 4)
-					SetToggleValue("AutoYamaHop", false)
-				else
-					task.spawn(RunAutoYamaLoop)
-				end
+				if HasItemFromRemote("Yama", true) then PushNotice("Already have Yama", 4); SetToggleValue("AutoYamaHop", false)
+				else task.spawn(RunAutoYamaLoop) end
 			end
 		end,
 	})
@@ -2139,12 +2177,8 @@ if Window then
 		Callback = function(on)
 			Config.AutoTushitaHop = on == true; Core.MarkConfigDirty(false)
 			if Config.AutoTushitaHop then
-				if HasItemFromRemote("Tushita", true) then
-					PushNotice("Already have Tushita", 4)
-					SetToggleValue("AutoTushitaHop", false)
-				else
-					task.spawn(RunAutoTushitaLoop)
-				end
+				if HasItemFromRemote("Tushita", true) then PushNotice("Already have Tushita", 4); SetToggleValue("AutoTushitaHop", false)
+				else task.spawn(RunAutoTushitaLoop) end
 			end
 		end,
 	})
@@ -2163,11 +2197,7 @@ if Window then
 			Config.AutoPullLever = on == true; Core.MarkConfigDirty(false)
 			if Config.AutoPullLever then
 				local res = Core.InvokeCommF("CheckTempleDoor")
-				if res == true then
-					leverState.pulled = true
-					PushNotice("Lever already pulled", 4)
-					SetToggleValue("AutoPullLever", false)
-				end
+				if res == true then leverState.pulled = true; PushNotice("Lever already pulled", 4); SetToggleValue("AutoPullLever", false) end
 			end
 		end,
 	})
@@ -2209,9 +2239,6 @@ if Window then
 	UI_Controls.DoubleDamage = secSet:CreateToggle({ Name = "Double Damage Melee+Fruit", Default = Config.DoubleDamage, Flag = "DoubleDamage", Callback = function(on) Config.DoubleDamage = on == true; Core.MarkConfigDirty(false) end })
 	UI_Controls.WeaponType = secSet:CreateDropdown({ Name = "Weapon", Options = { "Melee", "Sword", "Gun", "Fruit" }, Default = Config.WeaponType, Flag = "WeaponType", Callback = function(v) Config.WeaponType = tostring(v or Config.WeaponType); Core.MarkConfigDirty(false) end })
 	secSet:CreateSlider({ Name = "Attack Range", Min = 50, Max = 260, Default = Config.Range, Step = 5, Suffix = " studs", Flag = "Range", Callback = function(n) Config.Range = tonumber(n) or Config.Range; Core.MarkConfigDirty(false) end })
-
-	if type(TabSet.CreateSettingsSection) == "function" then pcall(function() TabSet:CreateSettingsSection() end) end
-	if type(TabSet.CreateConfigSection) == "function" then pcall(function() TabSet:CreateConfigSection() end) end
 
 	task.spawn(function()
 		local green, grey = Color3.fromRGB(80, 220, 120), Color3.fromRGB(160, 160, 160)
@@ -2309,7 +2336,10 @@ if Window then
 		if conn then conn:Disconnect() end
 	end)
 
-	if type(Window.LoadConfig) == "function" then pcall(function() Window:LoadConfig() end) end
+	if type(Window.LoadConfig) == "function" then
+		pcall(function() Window:LoadConfig() end)
+		task.delay(0.2, HideBuiltinScriptNowToggle)
+	end
 else
 	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false; sg.Parent = Core.GetGuiParent()
 	local box = Instance.new("Frame"); box.Size = UDim2.fromOffset(230, 150); box.Position = UDim2.new(0, 76, 0.5, -75); box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Parent = sg
@@ -2318,14 +2348,20 @@ end
 
 ToggleWindowUI = function()
 	if fallbackFrame then fallbackFrame.Visible = not fallbackFrame.Visible; return end
-	if Window and type(Window.Toggle) == "function" then if pcall(function() Window:Toggle() end) then return end end
-	local guiRoot = Core.GetGuiParent()
-	if guiRoot then
-		for _, obj in ipairs(guiRoot:GetChildren()) do
+	if Window and type(Window.Toggle) == "function" then
+		if pcall(function() Window:Toggle() end) then
+			task.delay(0.05, HideBuiltinScriptNowToggle)
+			return
+		end
+	end
+	for _, root in ipairs(Core.GetGuiRoots()) do
+		for _, obj in ipairs(root:GetChildren()) do
 			if obj:IsA("ScreenGui") and obj.Name ~= "TawxmTopBar" and obj.Name ~= "TawxmESP" and obj.Name ~= "TawxmFallbackUI" then
 				local n = string.lower(obj.Name)
 				if n:find("scriptnow", 1, true) or n:find("sn", 1, true) or n:find("tawxm", 1, true) or obj:FindFirstChildWhichIsA("Frame", true) then
-					obj.Enabled = not obj.Enabled; return
+					obj.Enabled = not obj.Enabled
+					task.delay(0.05, HideBuiltinScriptNowToggle)
+					return
 				end
 			end
 		end
