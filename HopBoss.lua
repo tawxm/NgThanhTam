@@ -113,6 +113,7 @@ local PORTAL_ROUTES = {
 }
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
+local TeamOptions = { "Marines", "Pirates" }
 
 local Config = {
 	AutoHop = false,
@@ -121,6 +122,7 @@ local Config = {
 	HopDelay = 4,
 	HopSearchTimeout = 6,
 
+	JoinTeam = "Marines",
 	AutoFarmTarget = false,
 	AutoPirate = false,
 	TweenToMirage = false,
@@ -186,6 +188,9 @@ local function LoadAllConfig()
 		if v ~= nil and type(v) == type(defaultVal) then
 			Config[k] = v
 		end
+	end
+	if Config.JoinTeam ~= "Pirates" and Config.JoinTeam ~= "Marines" then
+		Config.JoinTeam = "Marines"
 	end
 	return true
 end
@@ -296,6 +301,32 @@ local function GetCommE()
 	return (commE and commE:IsA("RemoteEvent")) and commE or nil
 end
 
+local lastTeamJoinAt = 0
+local function JoinTeam(teamName)
+	local wanted = (teamName == "Pirates") and "Pirates" or "Marines"
+	if LocalPlayer.Team and LocalPlayer.Team.Name == wanted then return true end
+	local now = os.clock()
+	if (now - lastTeamJoinAt) < 2.0 then return false end
+	lastTeamJoinAt = now
+	pcall(function() InvokeCommF("SetTeam", wanted) end)
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local choose = remotes and remotes:FindFirstChild("ChooseTeam")
+	if choose and choose:IsA("RemoteFunction") then
+		pcall(function() choose:InvokeServer(wanted) end)
+	elseif choose and choose:IsA("RemoteEvent") then
+		pcall(function() choose:FireServer(wanted) end)
+	end
+	return LocalPlayer.Team and LocalPlayer.Team.Name == wanted
+end
+
+task.spawn(function()
+	for _ = 1, 20 do
+		if envStore.__TAWXM_GEN__ ~= MY_SCRIPT_GEN then return end
+		if JoinTeam(Config.JoinTeam) then break end
+		task.wait(1.5)
+	end
+end)
+
 local function GetCurrentSea()
 	if SeaByPlaceId[game.PlaceId] then return SeaByPlaceId[game.PlaceId] end
 	local map = workspace:FindFirstChild("Map")
@@ -341,7 +372,11 @@ LocalPlayer.OnTeleport:Connect(function(state)
 		SyncAutoLoadQueue()
 	end
 end)
-LocalPlayer.CharacterAdded:Connect(function() task.wait(0.8); EnableArmamentHaki() end)
+LocalPlayer.CharacterAdded:Connect(function()
+	task.wait(0.8)
+	JoinTeam(Config.JoinTeam)
+	EnableArmamentHaki()
+end)
 
 local joinServerClock = os.clock()
 local busy, hopInFlight, hopAttemptedThisServer, seaTravelAttempted = false, false, false, false
@@ -665,26 +700,40 @@ local function TrySmartPortalTravel(targetPos, label, dt)
 	return true
 end
 
+-- Boat controller (hook BoatController.Input.sampleAxes + BuyBoat Sleigh + smart rock/sea event avoidance)
 local boatState = {
 	lastBuyAt = 0, lastSeatAt = 0, lastAngle = 0, lastPos = nil, lastCheck = 0,
-	reverseUntil = 0, reverseTurn = 1, inputHooked = false, throttle = 0, steer = 0,
-	dropped = {}, activeBoat = nil, seatFlyStart = 0,
+	reverseUntil = 0, throttle = 0, steer = 0, activeOverride = false,
+	dropped = {}, activeBoat = nil, seatFlyStart = 0, loopRunning = false,
 }
 
-local function HookBoatInput()
-	if boatState.inputHooked then return end
-	local ok, boatInput = pcall(function()
+local function HookBoatInputOnce()
+	local ok, Input = pcall(function()
 		return require(ReplicatedStorage.Controllers.BoatController.Input)
 	end)
-	if ok and type(boatInput) == "table" and type(boatInput.sampleAxes) == "function" then
-		local orig = boatInput.sampleAxes
-		boatInput.sampleAxes = function(...)
-			if (Config.UseBoatForSeaEvent or Config.AutoSailSea) and (boatState.throttle ~= 0 or boatState.steer ~= 0) then
-				return boatState.throttle, boatState.steer
-			end
-			return orig(...)
+	if not ok or type(Input) ~= "table" or type(Input.sampleAxes) ~= "function" then return nil end
+	if not envStore.__TAWXM_ORIG_SAMPLE_AXES__ then
+		envStore.__TAWXM_ORIG_SAMPLE_AXES__ = Input.sampleAxes
+	end
+	local orig = envStore.__TAWXM_ORIG_SAMPLE_AXES__
+	Input.sampleAxes = function(...)
+		if boatState.activeOverride and envStore.__TAWXM_RUNNING__ then
+			return boatState.throttle, boatState.steer
 		end
-		boatState.inputHooked = true
+		return orig(...)
+	end
+	return Input
+end
+
+local function RestoreBoatInput()
+	boatState.activeOverride = false
+	boatState.throttle, boatState.steer = 0, 0
+	local orig = envStore.__TAWXM_ORIG_SAMPLE_AXES__
+	if orig then
+		pcall(function()
+			local Input = require(ReplicatedStorage.Controllers.BoatController.Input)
+			if Input then Input.sampleAxes = orig end
+		end)
 	end
 end
 
@@ -699,22 +748,30 @@ local function FindOwnedBoat()
 			if owner and seat and tostring(owner.Value) == LocalPlayer.Name then
 				if preferFresh and boatState.dropped[b] then continue end
 				if not hrp or (seat.Position - hrp.Position).Magnitude <= BOAT_FAR then
-					return b, seat
+					return b
 				end
 			end
 		end
-		return nil, nil
+		return nil
 	end
-	local b, s = checkList(true)
-	if b then return b, s end
-	return checkList(false)
+	return checkList(true) or checkList(false)
 end
 
-local function BuySleighBoat()
-	local now = os.clock()
-	if (now - boatState.lastBuyAt) < 2.5 then return end
-	boatState.lastBuyAt = now
-	pcall(function() InvokeCommF("BuyBoat", "Sleigh") end)
+local function FlyToPosSimple(goal, maxSeconds)
+	local deadline = maxSeconds and (os.clock() + maxSeconds) or nil
+	while envStore.__TAWXM_RUNNING__ and (Config.AutoSailSea or Config.UseBoatForSeaEvent) do
+		if deadline and os.clock() > deadline then return false end
+		local dt = RunService.Heartbeat:Wait()
+		local _, _, hrp = GetCharState()
+		if not hrp then return false end
+		local goalPos = (typeof(goal) == "Instance" and goal.Position or goal) + Vector3.new(0, 3, 0)
+		local d = goalPos - hrp.Position
+		if d.Magnitude < 5 then return true end
+		SetNoClipCached()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(hrp.Position + d.Unit * math.min(d.Magnitude, math.max(Config.GlideSpeed, 170) * dt))
+	end
+	return false
 end
 
 local function CollectSeaEventThreats(cf)
@@ -729,12 +786,9 @@ local function CollectSeaEventThreats(cf)
 					local rel = (pos - cf.Position) * Vector3.new(1, 0, 1)
 					local dist = rel.Magnitude
 					if dist > 2 and dist < 950 then
-						local isBoss = string.lower(m.Name):find("terror", 1, true)
-							or string.lower(m.Name):find("piranha", 1, true)
-							or string.lower(m.Name):find("shark", 1, true)
-							or string.lower(m.Name):find("levi", 1, true)
-							or name == "SeaBeasts"
-						table.insert(threats, { rel = rel, dist = dist, weight = isBoss and 2.2 or 1.2 })
+						local lname = string.lower(m.Name)
+						local isHeavy = lname:find("terror", 1, true) or lname:find("levi", 1, true) or lname:find("piranha", 1, true) or name == "SeaBeasts"
+						table.insert(threats, { rel = rel, dist = dist, weight = isHeavy and 2.4 or 1.3 })
 					end
 				end
 			end
@@ -743,11 +797,10 @@ local function CollectSeaEventThreats(cf)
 	return threats
 end
 
-local function ComputeSmartBoatSteer(boat, cf, goal)
+local function SteerBoatSmart(boat, cf, goal)
 	local flatFwd = cf.LookVector * Vector3.new(1, 0, 1)
 	if flatFwd.Magnitude < 0.01 then flatFwd = OUT_DIR end
 	local fwd = flatFwd.Unit
-
 	local flatWant = (goal - cf.Position) * Vector3.new(1, 0, 1)
 	local want = flatWant.Magnitude > 0.01 and flatWant.Unit or fwd
 
@@ -759,163 +812,142 @@ local function ComputeSmartBoatSteer(boat, cf, goal)
 
 	local threats = CollectSeaEventThreats(cf)
 	local scanDist = 680
-	local bestAngle, bestScore, bestClear = 0, -math.huge, 0
+	local best, bestScore, bestClear = 0, -math.huge, 0
 
 	for angle = -135, 135, 15 do
 		local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(fwd)
 		local side = Vector3.new(-dir.Z, 0, dir.X) * 28
 		local clear = scanDist
-
 		for _, offset in ipairs({ -1.2, -0.6, 0, 0.6, 1.2 }) do
-			local originLow = cf.Position + side * offset + Vector3.new(0, 4.5, 0)
-			local hitLow = workspace:Raycast(originLow, dir * scanDist, params)
+			local hitLow = workspace:Raycast(cf.Position + side * offset + Vector3.new(0, 4.5, 0), dir * scanDist, params)
 			if hitLow then clear = math.min(clear, hitLow.Distance) end
-
-			local originHigh = cf.Position + side * offset + Vector3.new(0, 18, 0)
-			local hitHigh = workspace:Raycast(originHigh, dir * scanDist, params)
+			local hitHigh = workspace:Raycast(cf.Position + side * offset + Vector3.new(0, 18, 0), dir * scanDist, params)
 			if hitHigh then clear = math.min(clear, hitHigh.Distance) end
 		end
-
-		local threatPenalty = 0
+		local penalty = 0
 		for _, t in ipairs(threats) do
 			local toward = dir:Dot(t.rel.Unit)
 			if toward > 0.35 then
-				local proximity = (950 - t.dist) / 170
-				threatPenalty += toward * proximity * t.weight
+				penalty += toward * ((950 - t.dist) / 170) * t.weight
 			end
 		end
-
-		local score = (clear / scanDist) * 2.5
-			+ dir:Dot(want) * 1.45
-			- math.abs(angle - boatState.lastAngle) / 340
-			- threatPenalty
-
+		local score = (clear / scanDist) * 2.4 + dir:Dot(want) * 1.35 - math.abs(angle - boatState.lastAngle) / 340 - penalty
 		if clear < 110 then score -= 5.5
-		elseif clear < 190 then score -= 2.6 end
-
-		if score > bestScore then
-			bestAngle, bestScore, bestClear = angle, score, clear
-		end
+		elseif clear < 200 then score -= 2.5 end
+		if score > bestScore then best, bestScore, bestClear = angle, score, clear end
 	end
 
-	boatState.lastAngle = boatState.lastAngle + (bestAngle - boatState.lastAngle) * 0.6
-	local steer = math.clamp(-boatState.lastAngle / 42, -1, 1)
-	local outDir = CFrame.Angles(0, math.rad(boatState.lastAngle), 0):VectorToWorldSpace(fwd).Unit
-	return steer, bestClear, outDir, #threats > 0
+	boatState.lastAngle = best
+	return math.clamp(-best / 42, -1, 1), bestClear, #threats > 0
 end
 
-local function StepBoatEngine(targetGoal, label, dt, infiniteSail)
-	local char, hum, hrp = GetCharState()
-	if not char or not hum or not hrp then
-		boatState.throttle, boatState.steer = 0, 0
-		return false
-	end
-	if not infiniteSail and targetGoal and (hrp.Position - targetGoal).Magnitude <= 260 then
-		boatState.throttle, boatState.steer = 0, 0
-		return false
-	end
-	if not infiniteSail and targetGoal and TrySmartPortalTravel(targetGoal, "Go to Tiki", dt) then
-		return true
-	end
+local function RunBoatLoop()
+	if boatState.loopRunning then return end
+	boatState.loopRunning = true
+	local Input = HookBoatInputOnce()
+	boatState.activeOverride = true
+	boatState.throttle, boatState.steer = 0, 0
 
-	HookBoatInput()
+	local boat, lastPos, lastCheck, reverseUntil = nil, nil, 0, 0
+	local ok, err = pcall(function()
+		while envStore.__TAWXM_RUNNING__ and (Config.AutoSailSea or (Config.UseBoatForSeaEvent and Config.TweenToMirage)) do
+			if Config.TweenToMirage then
+				local isl = FindMirageIsland()
+				if isl and (isl:GetPivot().Position - (select(3, GetCharState()) and select(3, GetCharState()).Position or Vector3.zero)).Magnitude <= 950 then
+					boatState.throttle, boatState.steer = 0, 0
+					task.wait(0.5)
+					continue
+				end
+			end
 
-	local boat = boatState.activeBoat
-	local seat = boat and boat.Parent and (boat:FindFirstChild("VehicleSeat") or boat:FindFirstChildWhichIsA("VehicleSeat", true)) or nil
-	if not boat or not seat then
-		boat, seat = FindOwnedBoat()
-		boatState.activeBoat = boat
-	end
+			if not boat or not boat.Parent or not boat:FindFirstChild("VehicleSeat") then
+				boat = FindOwnedBoat()
+				local _, _, hrp = GetCharState()
+				if boat and hrp and (boat.VehicleSeat.Position - hrp.Position).Magnitude > BOAT_FAR then
+					boatState.dropped[boat] = true
+					boat = nil
+				end
+				if not boat then
+					questStatusLabel = "Bay tới Boat Dealer"; SetTopBarStatus(questStatusLabel, 3)
+					if not FlyToPosSimple(DEALER) then task.wait(1); continue end
+					questStatusLabel = "Mua Sleigh"; SetTopBarStatus(questStatusLabel, 3)
+					pcall(function() InvokeCommF("BuyBoat", "Sleigh") end)
+					for _ = 1, 20 do
+						task.wait(0.5)
+						boat = FindOwnedBoat()
+						if boat then break end
+					end
+					if not boat then task.wait(2); continue end
+				end
+				lastPos = nil
+			end
 
-	if not boat or not seat then
-		boatState.throttle, boatState.steer = 0, 0
-		local dDealer = (hrp.Position - DEALER).Magnitude
-		if dDealer > 6 then
-			local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-			questStatusLabel = "Bay tới Boat Dealer"; SetTopBarStatus(questStatusLabel, 3)
-			SetNoClipCached()
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			local goalPos = DEALER + Vector3.new(0, 3, 0)
-			local delta = goalPos - hrp.Position
-			hrp.CFrame = CFrame.new(hrp.Position + delta.Unit * math.min(delta.Magnitude, Config.GlideSpeed * realDt))
-			return true
-		end
-		questStatusLabel = "Mua Sleigh"; SetTopBarStatus(questStatusLabel, 3)
-		BuySleighBoat()
-		return true
-	end
-
-	if seat:GetAttribute("ServerSeatOccupant") ~= LocalPlayer.UserId then
-		boatState.throttle, boatState.steer = 0, 0
-		boatState.lastPos = nil
-		if (seat.Position - hrp.Position).Magnitude > BOAT_FAR then
-			boatState.dropped[boat] = true
-			boatState.activeBoat = nil
-			return true
-		end
-		if boatState.seatFlyStart == 0 then boatState.seatFlyStart = os.clock() end
-		if (os.clock() - boatState.seatFlyStart) > BOAT_MAX_FLY then
-			boatState.dropped[boat] = true
-			boatState.activeBoat = nil
-			boatState.seatFlyStart = 0
-			return true
-		end
-
-		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-		local goalPos = seat.Position + Vector3.new(0, 3, 0)
-		local delta = goalPos - hrp.Position
-		questStatusLabel = "Lên ghế lái"; SetTopBarStatus(questStatusLabel, 3)
-		SetNoClipCached()
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		if delta.Magnitude >= 5 then
-			hrp.CFrame = CFrame.new(hrp.Position + delta.Unit * math.min(delta.Magnitude, Config.GlideSpeed * realDt))
-		else
-			boatState.seatFlyStart = 0
-			local now = os.clock()
-			if (now - boatState.lastSeatAt) >= 0.6 then
-				boatState.lastSeatAt = now
-				local net = ReplicatedStorage:FindFirstChild("Modules")
-				net = net and net:FindFirstChild("Net")
-				local seatRemote = net and net:FindFirstChild("RE/ServerSeat")
-				if seatRemote then pcall(function() seatRemote:FireServer("Sit", seat) end) end
-				pcall(function() seat:Sit(hum) end)
+			local seat = boat:FindFirstChild("VehicleSeat")
+			local _, hum, hrp = GetCharState()
+			if not seat or not hrp or not hum then
+				boatState.throttle, boatState.steer = 0, 0
+				task.wait(1)
+			elseif seat:GetAttribute("ServerSeatOccupant") ~= LocalPlayer.UserId then
+				boatState.throttle, boatState.steer = 0, 0
+				lastPos = nil
+				if (seat.Position - hrp.Position).Magnitude > BOAT_FAR then
+					boatState.dropped[boat] = true
+					boat = nil
+				else
+					questStatusLabel = "Lên ghế lái"; SetTopBarStatus(questStatusLabel, 3)
+					local reached = FlyToPosSimple(seat.Position, BOAT_MAX_FLY)
+					if reached then
+						local net = ReplicatedStorage:FindFirstChild("Modules")
+						net = net and net:FindFirstChild("Net")
+						local sr = net and net:FindFirstChild("RE/ServerSeat")
+						if sr then pcall(function() sr:FireServer("Sit", seat) end) end
+						pcall(function() seat:Sit(hum) end)
+						task.wait(1.5)
+					else
+						boatState.dropped[boat] = true
+						boat = nil
+					end
+				end
+			else
+				local goal = seat.Position + OUT_DIR * 3000
+				if Config.TweenToMirage then
+					local isl = FindMirageIsland()
+					if isl then goal = isl:GetPivot().Position end
+				end
+				local turn, clear, hasThreat = SteerBoatSmart(boat, seat.CFrame, goal)
+				local now = os.clock()
+				if not lastPos then lastPos, lastCheck = seat.Position, now end
+				if now - lastCheck > 4 then
+					if (seat.Position - lastPos).Magnitude < 20 then reverseUntil = now + 3 end
+					lastPos, lastCheck = seat.Position, now
+				end
+				if now < reverseUntil or clear < 65 then
+					boatState.throttle, boatState.steer = -1, -turn
+					questStatusLabel = "Né đá / Lùi"
+				else
+					boatState.throttle, boatState.steer = 1, turn
+					questStatusLabel = hasThreat and "Né Sea Event" or "Đang ra biển (Sleigh)"
+				end
+				SetTopBarStatus(questStatusLabel, 3)
+				task.wait(0.15)
 			end
 		end
-		return true
-	end
+	end)
 
-	boatState.seatFlyStart = 0
-	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-	local goal = infiniteSail and (seat.Position + OUT_DIR * 3000) or targetGoal
-	local turn, clear, steerDir, hasThreat = ComputeSmartBoatSteer(boat, seat.CFrame, goal)
-	local now = os.clock()
-
-	if not boatState.lastPos then boatState.lastPos, boatState.lastCheck = seat.Position, now end
-	if now - boatState.lastCheck > 3.5 then
-		if (seat.Position - boatState.lastPos).Magnitude < 22 then
-			boatState.reverseUntil = now + 2.8
-			boatState.reverseTurn = (turn >= 0) and -1 or 1
-		end
-		boatState.lastPos, boatState.lastCheck = seat.Position, now
+	RestoreBoatInput()
+	if Input and envStore.__TAWXM_ORIG_SAMPLE_AXES__ then
+		pcall(function() Input.sampleAxes = envStore.__TAWXM_ORIG_SAMPLE_AXES__ end)
 	end
+	if not ok then warn(err) end
+	boatState.loopRunning = false
+end
 
-	local speed = math.max(Config.GlideSpeed, 195)
-	local boatRoot = boat.PrimaryPart or seat
-	if now < boatState.reverseUntil or clear < 65 then
-		boatState.throttle, boatState.steer = -1, boatState.reverseTurn
-		seat.AssemblyLinearVelocity = Vector3.new(-steerDir.X * speed * 0.72, 0, -steerDir.Z * speed * 0.72)
-		seat.Throttle = -1
-		questStatusLabel = "Né đá / Lùi " .. tostring(label or "Sea")
-	else
-		boatState.throttle, boatState.steer = 1, turn
-		local moveVec = Vector3.new(steerDir.X * speed, 0, steerDir.Z * speed)
-		seat.AssemblyLinearVelocity = moveVec
-		seat.Throttle = 1
-		boat:PivotTo(CFrame.lookAt(boatRoot.Position + moveVec * realDt, boatRoot.Position + Vector3.new(steerDir.X * 40, 0, steerDir.Z * 40)))
-		questStatusLabel = hasThreat and ("Né SeaEvent -> " .. tostring(label or "Sea")) or ("Thuyền -> " .. tostring(label or "Sea"))
+local function SyncBoatLoop()
+	if (Config.AutoSailSea or (Config.UseBoatForSeaEvent and Config.TweenToMirage)) and not boatState.loopRunning then
+		task.spawn(RunBoatLoop)
+	elseif not Config.AutoSailSea and not (Config.UseBoatForSeaEvent and Config.TweenToMirage) then
+		RestoreBoatInput()
 	end
-	SetTopBarStatus(questStatusLabel, 3)
-	return true
 end
 
 local function IsCutsceneActive()
@@ -1570,10 +1602,9 @@ end
 local lastBuyInvoke, lastDealerCheck = 0, 0
 local boughtHakiSession = {}
 
-local function StepGlideToPos(pos, label, dt, isSeaEvent, fallbackIslandCenter)
+local function StepGlideToPos(pos, label, dt, fallbackIslandCenter)
 	local char, hum, hrp = GetCharState()
 	if not char or not hum or not hrp then return false end
-	if isSeaEvent and Config.UseBoatForSeaEvent and StepBoatEngine(pos, label, dt, false) then return false end
 	local goalPos = pos
 	if fallbackIslandCenter then
 		local islName = FindNearestIslandName(pos)
@@ -1669,7 +1700,7 @@ local function StepTweenToMirage(dt)
 	local island = FindMirageIsland()
 	if not island then
 		if Config.UseBoatForSeaEvent then
-			StepBoatEngine(nil, "Sea", dt, true)
+			SyncBoatLoop()
 			return
 		end
 		questStatusLabel = "No Mirage"; SetTopBarStatus(questStatusLabel, 3); return
@@ -1679,7 +1710,7 @@ local function StepTweenToMirage(dt)
 		questStatusLabel = "On Mirage"; SetTopBarStatus(questStatusLabel, 3); return
 	end
 	local topPos = GetMirageHighestPos(island)
-	if topPos and StepGlideToPos(topPos, "Mirage", dt, true, true) then
+	if topPos and StepGlideToPos(topPos, "Mirage", dt, true) then
 		questStatusLabel = "Arrived Mirage"; SetTopBarStatus(questStatusLabel, 3)
 	end
 end
@@ -2143,8 +2174,8 @@ local function StepAutoPullLever(dt)
 	local island = FindMirageIsland()
 	if not island then questStatusLabel = "No mirage"; SetTopBarStatus(questStatusLabel, 3); return end
 	local gear = FindBlueGear(island)
-	if gear then StepGlideToPos(gear.Position, "Blue Gear", dt, true, true); return end
-	local reached = StepGlideToPos(GetMirageHighestPos(island), "Mirage", dt, true, true)
+	if gear then StepGlideToPos(gear.Position, "Blue Gear", dt, true); return end
+	local reached = StepGlideToPos(GetMirageHighestPos(island), "Mirage", dt, true)
 	if not reached then leverState.arrivedAt = 0; leverState.v3Fired = false; return end
 	if not leverState.forceFirstPersonDone then leverState.forceFirstPersonDone = true; leverState.arrivedAt = now end
 	ForceFirstPersonAndAimMoon()
@@ -2290,18 +2321,18 @@ local function BuildFallbackUI()
 	end)
 	addToggle(pFarm, "AutoFarmTarget", "Auto Farm Target")
 	addToggle(pFarm, "AutoPirate", "Auto Raid Pirate (Hop)")
-	addToggle(pFarm, "TweenToMirage", "Tween Mirage")
-	addToggle(pFarm, "AutoSailSea", "Auto Sail Sea (Sleigh)")
+	addToggle(pFarm, "AutoYamaHop", "Auto Get Yama")
+	addToggle(pFarm, "AutoTushitaHop", "Auto Get Tushita")
+	addToggle(pFarm, "TweenToMirage", "Tween To Mirage Island", SyncBoatLoop)
+	addToggle(pFarm, "AutoSailSea", "Auto Sail Sea (Sleigh)", SyncBoatLoop)
 	addToggle(pFarm, "AutoPullLever", "Auto Pull Lever")
-	addToggle(pFarm, "AutoYamaHop", "Auto Yama")
-	addToggle(pFarm, "AutoTushitaHop", "Auto Tushita")
 	addToggle(pFarm, "AutoBuyHakiColor", "Auto Buy Haki")
 	addToggle(pEsp, "EspPlayers", "Player ESP", RefreshESP)
 	addToggle(pEsp, "EspBosses", "Boss ESP", RefreshESP)
 	addToggle(pEsp, "EspMirageGear", "Mirage ESP", RefreshESP)
 	addToggle(pSet, "AutoLoadScript", "Auto Load Script", SyncAutoLoadQueue)
 	addToggle(pSet, "UseIslandPortals", "Use Island Portals")
-	addToggle(pSet, "UseBoatForSeaEvent", "Use Boat Wheen Tween To Sea Island")
+	addToggle(pSet, "UseBoatForSeaEvent", "Use Boat Wheen Tween To Sea Island", SyncBoatLoop)
 	addToggle(pSet, "WalkOnWater", "Walk on Water")
 	addToggle(pSet, "FastAttack", "Fast Attack", SyncAttackEngineConfig)
 	addToggle(pSet, "AutoEquipWhenFarming", "Auto Equip", SyncAttackEngineConfig)
@@ -2395,29 +2426,40 @@ if Fluent then
 			end,
 		})
 
-		local secFarm = Tabs.Farm:AddSection("Boss & Sea")
-		UI_Toggles.AutoFarmTarget = secFarm:AddToggle("AutoFarmTarget", { Title = "Auto Farm Target", Default = Config.AutoFarmTarget, Callback = function(v) Config.AutoFarmTarget = (v == true); MarkConfigDirty(false) end })
-		UI_Toggles.AutoPirate = secFarm:AddToggle("AutoPirate", { Title = "Auto Raid Pirate (Hop)", Default = Config.AutoPirate, Callback = function(v) Config.AutoPirate = (v == true); lastRaidHopAt = 0; MarkConfigDirty(false) end })
-		UI_Toggles.TweenToMirage = secFarm:AddToggle("TweenToMirage", { Title = "Tween to Mirage Island", Default = Config.TweenToMirage, Callback = function(v) Config.TweenToMirage = (v == true); MarkConfigDirty(false) end })
-		UI_Toggles.AutoSailSea = secFarm:AddToggle("AutoSailSea", { Title = "Auto Sail Sea (Sleigh)", Default = Config.AutoSailSea, Callback = function(v) Config.AutoSailSea = (v == true); boatState.seatFlyStart = 0; MarkConfigDirty(false) end })
+		-- Tab Farm: 3 Sections (Boss & Event, Items, Islands)
+		local secBossEvent = Tabs.Farm:AddSection("Boss & Event")
+		UI_Toggles.AutoFarmTarget = secBossEvent:AddToggle("AutoFarmTarget", { Title = "Auto Farm Target", Default = Config.AutoFarmTarget, Callback = function(v) Config.AutoFarmTarget = (v == true); MarkConfigDirty(false) end })
+		UI_Toggles.AutoPirate = secBossEvent:AddToggle("AutoPirate", { Title = "Auto Raid Pirate (Hop)", Default = Config.AutoPirate, Callback = function(v) Config.AutoPirate = (v == true); lastRaidHopAt = 0; MarkConfigDirty(false) end })
 
-		local secQuest = Tabs.Farm:AddSection("Quests & Haki")
-		UI_Toggles.AutoPullLever = secQuest:AddToggle("AutoPullLever", { Title = "Auto Pull Lever", Default = Config.AutoPullLever, Callback = function(v) Config.AutoPullLever = (v == true); MarkConfigDirty(false) end })
-		UI_Toggles.AutoYamaHop = secQuest:AddToggle("AutoYamaHop", { Title = "Auto Yama Sea 3", Default = Config.AutoYamaHop, Callback = function(v) Config.AutoYamaHop = (v == true); MarkConfigDirty(false); if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end end })
-		UI_Toggles.AutoTushitaHop = secQuest:AddToggle("AutoTushitaHop", { Title = "Auto Tushita Sea 3", Default = Config.AutoTushitaHop, Callback = function(v) Config.AutoTushitaHop = (v == true); MarkConfigDirty(false); if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end end })
-		secQuest:AddDropdown("SelectedHakiColor", { Title = "Haki Color", Values = HakiColorOptions, Multi = false, Default = Config.SelectedHakiColor, Callback = function(v) Config.SelectedHakiColor = v; lastDealerCheck = 0; MarkConfigDirty(false) end })
-		UI_Toggles.AutoBuyHakiColor = secQuest:AddToggle("AutoBuyHakiColor", { Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor, Callback = function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0; MarkConfigDirty(false) end })
-		secQuest:AddButton({ Title = "Fly Barista & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
+		local secItems = Tabs.Farm:AddSection("Items")
+		UI_Toggles.AutoYamaHop = secItems:AddToggle("AutoYamaHop", { Title = "Auto Get Yama", Default = Config.AutoYamaHop, Callback = function(v) Config.AutoYamaHop = (v == true); MarkConfigDirty(false); if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end end })
+		UI_Toggles.AutoTushitaHop = secItems:AddToggle("AutoTushitaHop", { Title = "Auto Get Tushita", Default = Config.AutoTushitaHop, Callback = function(v) Config.AutoTushitaHop = (v == true); MarkConfigDirty(false); if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end end })
+		UI_Toggles.AutoPullLever = secItems:AddToggle("AutoPullLever", { Title = "Auto Pull Lever", Default = Config.AutoPullLever, Callback = function(v) Config.AutoPullLever = (v == true); MarkConfigDirty(false) end })
+		secItems:AddDropdown("SelectedHakiColor", { Title = "Haki Color", Values = HakiColorOptions, Multi = false, Default = Config.SelectedHakiColor, Callback = function(v) Config.SelectedHakiColor = v; lastDealerCheck = 0; MarkConfigDirty(false) end })
+		UI_Toggles.AutoBuyHakiColor = secItems:AddToggle("AutoBuyHakiColor", { Title = "Auto Buy Haki Color", Default = Config.AutoBuyHakiColor, Callback = function(v) Config.AutoBuyHakiColor = (v == true); lastDealerCheck = 0; lastBuyInvoke = 0; MarkConfigDirty(false) end })
+		secItems:AddButton({ Title = "Fly Barista & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHakiColor(0.05, true) end) end })
+
+		local secIslands = Tabs.Farm:AddSection("Islands")
+		UI_Toggles.TweenToMirage = secIslands:AddToggle("TweenToMirage", { Title = "Tween To Mirage Island", Default = Config.TweenToMirage, Callback = function(v) Config.TweenToMirage = (v == true); MarkConfigDirty(false); SyncBoatLoop() end })
+		UI_Toggles.AutoSailSea = secIslands:AddToggle("AutoSailSea", { Title = "Auto Sail Sea (Sleigh)", Default = Config.AutoSailSea, Callback = function(v) Config.AutoSailSea = (v == true); boatState.seatFlyStart = 0; MarkConfigDirty(false); SyncBoatLoop() end })
 
 		local secEsp = Tabs.ESP:AddSection("Visuals")
 		UI_Toggles.EspPlayers = secEsp:AddToggle("EspPlayers", { Title = "Player ESP", Default = Config.EspPlayers, Callback = function(v) Config.EspPlayers = (v == true); RefreshESP(); MarkConfigDirty(false) end })
 		UI_Toggles.EspBosses = secEsp:AddToggle("EspBosses", { Title = "Boss ESP", Default = Config.EspBosses, Callback = function(v) Config.EspBosses = (v == true); RefreshESP(); MarkConfigDirty(false) end })
 		UI_Toggles.EspMirageGear = secEsp:AddToggle("EspMirageGear", { Title = "Mirage & Gear ESP", Default = Config.EspMirageGear, Callback = function(v) Config.EspMirageGear = (v == true); RefreshESP(); MarkConfigDirty(false) end })
 
-		local secMove = Tabs.Setting:AddSection("Movement & Boat")
+		local secMove = Tabs.Setting:AddSection("Team & Movement")
+		secMove:AddDropdown("JoinTeam", {
+			Title = "Join Team", Values = TeamOptions, Multi = false, Default = Config.JoinTeam,
+			Callback = function(v)
+				Config.JoinTeam = (v == "Pirates") and "Pirates" or "Marines"
+				MarkConfigDirty(true)
+				task.spawn(function() JoinTeam(Config.JoinTeam) end)
+			end,
+		})
 		UI_Toggles.AutoLoadScript = secMove:AddToggle("AutoLoadScript", { Title = "Auto Load Script", Default = Config.AutoLoadScript, Callback = function(v) Config.AutoLoadScript = (v == true); SyncAutoLoadQueue(); MarkConfigDirty(false) end })
 		UI_Toggles.UseIslandPortals = secMove:AddToggle("UseIslandPortals", { Title = "Use Island Portals", Default = Config.UseIslandPortals, Callback = function(v) Config.UseIslandPortals = (v == true); MarkConfigDirty(false) end })
-		UI_Toggles.UseBoatForSeaEvent = secMove:AddToggle("UseBoatForSeaEvent", { Title = "Use Boat Wheen Tween To Sea Island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); boatState.seatFlyStart = 0; MarkConfigDirty(false) end })
+		UI_Toggles.UseBoatForSeaEvent = secMove:AddToggle("UseBoatForSeaEvent", { Title = "Use Boat Wheen Tween To Sea Island", Default = Config.UseBoatForSeaEvent, Callback = function(v) Config.UseBoatForSeaEvent = (v == true); boatState.seatFlyStart = 0; MarkConfigDirty(false); SyncBoatLoop() end })
 		UI_Toggles.WalkOnWater = secMove:AddToggle("WalkOnWater", { Title = "Walk on Water", Default = Config.WalkOnWater, Callback = function(v) Config.WalkOnWater = (v == true); MarkConfigDirty(false) end })
 		secMove:AddSlider("GlideSpeed", { Title = "Glide Speed", Min = 60, Max = 250, Default = Config.GlideSpeed, Rounding = 0, Callback = function(v) Config.GlideSpeed = tonumber(v) or Config.GlideSpeed; MarkConfigDirty(false) end })
 
@@ -2469,6 +2511,7 @@ end
 task.defer(UpdateServerStatusTab)
 
 SyncAutoLoadQueue()
+SyncBoatLoop()
 if Config.AutoYamaHop then task.spawn(RunAutoYamaLoop) end
 if Config.AutoTushitaHop then task.spawn(RunAutoTushitaLoop) end
 
@@ -2489,6 +2532,7 @@ task.spawn(function()
 	while envStore.__TAWXM_GEN__ == MY_SCRIPT_GEN do
 		task.wait(0.5)
 		pcall(UpdateServerStatusTab)
+		JoinTeam(Config.JoinTeam)
 		EnableArmamentHaki()
 
 		local now = os.clock()
@@ -2504,7 +2548,7 @@ task.spawn(function()
 		if isEvent or isIsland then eventOk, eventLabel = CheckEventOrNpcPresent(targetName) end
 
 		local hasTargetHere = (isBoss and isBossAlive) or ((isEvent or isIsland) and eventOk)
-		SetTopBarWorking((Config.AutoHop == true and not hasTargetHere) or hopInFlight == true or Config.AutoPirate == true or Config.AutoSailSea == true)
+		SetTopBarWorking((Config.AutoHop == true and not hasTargetHere) or hopInFlight == true or Config.AutoPirate == true or Config.AutoSailSea == true or boatState.loopRunning == true)
 
 		if hasTargetHere or not Config.AutoHop or seaMismatch then
 			checkMissingSince = nil
@@ -2591,8 +2635,7 @@ RunService.Heartbeat:Connect(function(dt)
 		StepAutoPullLever(dt)
 	else
 		if Config.AutoSailSea then
-			if StepExitCursedShipIfNeeded(dt) then return end
-			StepBoatEngine(nil, "Sea", dt, true)
+			SyncBoatLoop()
 		elseif Config.TweenToMirage then
 			if StepExitCursedShipIfNeeded(dt) then return end
 			StepTweenToMirage(dt)
@@ -2616,7 +2659,6 @@ RunService.Heartbeat:Connect(function(dt)
 			if StepExitCursedShipIfNeeded(dt) then return end
 			StepAutoBuyHakiColor(dt, false)
 		else
-			boatState.throttle, boatState.steer = 0, 0
 			lockedBossPart, activeBuyLabel = nil, nil
 		end
 	end
