@@ -157,16 +157,22 @@ function Core.GetGuiParent()
 	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 end
 
-pcall(function()
-	for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
-		if typeof(root) == "Instance" then
-			for _, name in ipairs({ "TawxmTopBar", "TawxmESP", "AutoThuyen", "TawxmFallbackUI" }) do
-				local old = root:FindFirstChild(name)
-				if old then pcall(function() old:Destroy() end) end
+local function DestroyOldUI()
+	pcall(function()
+		for _, root in ipairs({ LocalPlayer:FindFirstChild("PlayerGui"), CoreGui, (gethui and gethui()) }) do
+			if typeof(root) == "Instance" then
+				for _, name in ipairs({ "TawxmTopBar", "TawxmESP", "AutoThuyen", "TawxmFallbackUI", "Fluent" }) do
+					for _, obj in ipairs(root:GetChildren()) do
+						if obj.Name == name or (obj:IsA("ScreenGui") and tostring(obj:GetAttribute("TawxmUI")) == "1") then
+							pcall(function() obj:Destroy() end)
+						end
+					end
+				end
 			end
 		end
-	end
-end)
+	end)
+end
+DestroyOldUI()
 
 local function CanFileIO()
 	return type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function"
@@ -269,22 +275,32 @@ local function GetCurrentSea()
 	return "Unknown Sea"
 end
 
-function Core.SendBossWebhook(bossName)
+local lastServerCountCache = 0
+
+function Core.SendBossWebhook(bossName, serverCount)
 	local url = tostring(Config.WebhookUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if url == "" then return false, "Webhook URL empty" end
 	local cleanBoss = tostring(bossName or "Boss")
-	local jobId = tostring(game.JobId or "Unknown")
+	local jobId = tostring(game.JobId ~= "" and game.JobId or "Unknown")
 	local sea = GetCurrentSea()
+	local countVal = tonumber(serverCount) or lastServerCountCache or 0
 	local payload = {
 		username = "tawxm",
 		avatar_url = WEBHOOK_AVATAR_URL,
 		embeds = {{
-			title = "tawxm • Boss Defeated",
-			description = string.format("**Player:** `%s`\n**Boss Killed:** `%s`\n**Sea / Place:** `%s / %d`\n**Server JobId:**\n`%s`", LocalPlayer.Name, cleanBoss, sea, game.PlaceId, jobId),
-			color = 0x38BDF8,
+			title = "tawxm • Boss Defeat",
+			description = string.format(
+				"**Username:** `%s`\n**Boss Defeat:** `%s`\n**Sea / Place:** `%s / %d`\n**Server:** `%d` (`%s`)",
+				LocalPlayer.Name,
+				cleanBoss,
+				sea,
+				game.PlaceId,
+				countVal,
+				jobId
+			),
+			color = 5793266,
 			thumbnail = { url = WEBHOOK_AVATAR_URL },
-			image = { url = WEBHOOK_AVATAR_URL },
-			footer = { text = "tawxm • " .. os.date("!%d/%m/%Y %H:%M UTC"), icon_url = WEBHOOK_AVATAR_URL },
+			footer = { text = "tawxm • Boss Defeat" },
 			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 		}},
 	}
@@ -292,9 +308,9 @@ function Core.SendBossWebhook(bossName)
 	if not okEnc or type(body) ~= "string" then return false, "JSON encode failed" end
 	local headers = { ["Content-Type"] = "application/json" }
 	for _, fn in ipairs({
-		type(syn) == "table" and syn.request,
-		type(http) == "table" and http.request,
 		request,
+		type(http) == "table" and http.request,
+		type(syn) == "table" and syn.request,
 		http_request,
 	}) do
 		if type(fn) == "function" then
@@ -629,6 +645,7 @@ local noticeQueue = {}
 local activeNoticeText, activeNoticeUntil, activeNoticePrio = nil, 0, 0
 local lastNoticeKey, lastNoticeAt = "", 0
 local seaNoticeText, seaNoticeUntil, lastSeaTravelAt = "", 0, 0
+local hopOverrideText, hopOverrideUntil = nil, 0
 
 local function PushNotice(txt, dur, priority)
 	local s = tostring(txt or "")
@@ -636,7 +653,7 @@ local function PushNotice(txt, dur, priority)
 	local now = os.clock()
 	local prio = tonumber(priority) or 10
 	local ttl = math.clamp(tonumber(dur) or NOTICE_TTL, 0.5, NOTICE_TTL)
-	if s == lastNoticeKey and (now - lastNoticeAt) < 1.2 then return end
+	if s == lastNoticeKey and (now - lastNoticeAt) < 1.1 then return end
 	lastNoticeKey, lastNoticeAt = s, now
 	if not activeNoticeText or now >= activeNoticeUntil then
 		activeNoticeText = s
@@ -658,10 +675,16 @@ local function PushNotice(txt, dur, priority)
 end
 
 local function SetHopNotice(txt, dur, priority)
-	PushNotice(txt, dur or NOTICE_TTL, priority or 20)
+	local s = tostring(txt or "")
+	if s ~= "" then
+		hopOverrideText = s
+		hopOverrideUntil = os.clock() + math.clamp(tonumber(dur) or NOTICE_TTL, 0.5, NOTICE_TTL)
+	end
+	PushNotice(s, dur or NOTICE_TTL, priority or 20)
 end
 
 local function SetTopBarStatus(txt, _)
+	if os.clock() < hopOverrideUntil then return end
 	PushNotice(txt, NOTICE_TTL, 8)
 end
 
@@ -868,11 +891,11 @@ local function CheckEventOrNpcPresent(targetName)
 	local isFull, minsLeft = GetMoonState()
 	if targetName == "FullMoon" then
 		if isFull then return true, "Full Moon 100%" end
-		if minsLeft and minsLeft >= 1 and minsLeft <= 5 then return true, string.format("Full Moon %dm", math.floor(minsLeft)) end
+		if minsLeft and minsLeft >= 1 and minsLeft <= 5 then return true, string.format("Full Moon %ds", math.floor(minsLeft * 60)) end
 		return false, nil
 	elseif targetName == "NearFullMoon" then
 		if isFull then return true, "Full Moon 100%" end
-		if minsLeft and minsLeft >= 1 and minsLeft <= 10 then return true, string.format("Near Full Moon %dm", math.floor(minsLeft)) end
+		if minsLeft and minsLeft >= 1 and minsLeft <= 10 then return true, string.format("Near Full Moon %ds", math.floor(minsLeft * 60)) end
 		return false, nil
 	elseif targetName == "Mirage" then
 		local m = FindMirageIsland()
@@ -948,6 +971,7 @@ local function FetchServersForTarget(targetName, forceFresh)
 			end
 		end
 	end
+	lastServerCountCache = #entries
 	return entries
 end
 
@@ -970,10 +994,12 @@ local function FetchRobloxFallbackServer()
 end
 
 local function FetchServer(targetName, forceFresh)
-	for _, s in ipairs(FetchServersForTarget(targetName, forceFresh)) do
-		if not tried[s.jobId] then return s.jobId end
+	local list = FetchServersForTarget(targetName, forceFresh)
+	for _, s in ipairs(list) do
+		if not tried[s.jobId] then return s.jobId, #list end
 	end
-	return FetchRobloxFallbackServer()
+	local fb = FetchRobloxFallbackServer()
+	return fb, #list
 end
 
 local function TravelToSea(requiredSea)
@@ -1006,7 +1032,8 @@ end
 local function SkipFailedJobAndHop(reason)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer, queuedForCurrentTeleport = false, false, false, false
-	noServerRetryAt = os.clock() + 2
+	noServerRetryAt = os.clock() + 5
+	checkMissingSince = os.clock()
 	lastHopTry = 0
 	hopGeneration = hopGeneration + 1
 	SetHopNotice(reason or "Hop Failed, Retrying Next Server", NOTICE_TTL, 40)
@@ -1045,23 +1072,24 @@ local function HopToServer(targetName, immediate)
 	local useFresh = forceFreshNextHop; forceFreshNextHop = false
 	SetHopNotice("Hop to JobId: Searching " .. targetName, NOTICE_TTL, 35)
 	local deadline = os.clock() + Config.HopSearchTimeout
-	local attempt, jobId = 0, nil
+	local attempt, jobId, svCount = 0, nil, 0
 	while os.clock() < deadline and myGen == hopGeneration do
 		attempt = attempt + 1
-		jobId = FetchServer(targetName, useFresh or attempt > 1)
+		jobId, svCount = FetchServer(targetName, useFresh or attempt > 1)
 		if jobId then break end
 		task.wait(0.8)
 	end
 	if myGen ~= hopGeneration then hopInFlight, busy = false, false; return false end
 	if not jobId then
-		SetHopNotice("No Server Found for " .. targetName .. ", Retrying", NOTICE_TTL, 35)
-		noServerRetryAt = os.clock() + math.max(3, Config.HopDelay)
+		SetHopNotice("No server " .. targetName, NOTICE_TTL, 35)
+		noServerRetryAt = os.clock() + 5
+		checkMissingSince = os.clock()
 		forceFreshNextHop = true
 		hopAttemptedThisServer, hopInFlight, busy = false, false, false; return false
 	end
-	SetHopNotice("Found Server: " .. string.sub(jobId, 1, 8), NOTICE_TTL, 45)
+	SetHopNotice("Found " .. tostring(svCount) .. " Server", NOTICE_TTL, 45)
 	hopInFlight, busy = false, false
-	return TeleportToJobId(jobId, "Hop to JobId: " .. jobId)
+	return TeleportToJobId(jobId, "Hop to JobId: " .. jobId .. " (" .. tostring(svCount) .. " sv)")
 end
 
 TeleportService.TeleportInitFailed:Connect(function(who) if who == LocalPlayer and hopInFlight then SkipFailedJobAndHop("Hop Failed, Retrying Next JobId") end end)
@@ -1433,7 +1461,7 @@ local function NotifyBossKilled(bossName)
 	if reportedBossKills[key] then return end
 	reportedBossKills[key] = true
 	task.spawn(function()
-		Core.SendBossWebhook(clean)
+		Core.SendBossWebhook(clean, lastServerCountCache)
 	end)
 end
 
@@ -1594,7 +1622,7 @@ local function StepCastleRaid(dt, allowHop)
 	if not raidMissingSince then raidMissingSince = now end
 	local remain = math.max(0, math.ceil(HOP_CHECK_SECONDS - (now - raidMissingSince)))
 	if remain > 0 then
-		questStatusLabel = "Check Event " .. tostring(remain) .. "s -> Hop Raid Castle"
+		questStatusLabel = "Check Event " .. tostring(remain) .. "s"
 		SetTopBarStatus(questStatusLabel, 3)
 		return
 	end
@@ -1602,13 +1630,13 @@ local function StepCastleRaid(dt, allowHop)
 		lastRaidHopAt = now
 		SetHopNotice("Hop to JobId: Searching Raid Castle", NOTICE_TTL, 35)
 		task.spawn(function()
-			local jobId = FetchServer("Raid Castle", true)
+			local jobId, svCount = FetchServer("Raid Castle", true)
 			if jobId then
-				SetHopNotice("Found Server: " .. string.sub(jobId, 1, 8), NOTICE_TTL, 45)
-				TeleportToJobId(jobId, "Hop to JobId: " .. jobId)
+				SetHopNotice("Found " .. tostring(svCount) .. " Server", NOTICE_TTL, 45)
+				TeleportToJobId(jobId, "Hop to JobId: " .. jobId .. " (" .. tostring(svCount) .. " sv)")
 			else
 				raidMissingSince = os.clock()
-				SetHopNotice("No Server Found for Raid Castle, Retrying", NOTICE_TTL, 35)
+				SetHopNotice("No server Raid Castle", NOTICE_TTL, 35)
 			end
 		end)
 	end
@@ -1689,12 +1717,13 @@ local function HopToIndraTushita()
 	local ok, result = false, nil
 	if raw then ok, result = pcall(function() return HttpService:JSONDecode(raw) end) end
 	if browser and ok and type(result) == "table" and type(result.data) == "table" then
+		local cnt = #result.data
 		for _, s in ipairs(result.data) do
 			if not Config.AutoTushitaHop then return end
 			if s.placeid == game.PlaceId and s.jobid ~= game.JobId and (s.Players or 12) < 12 and not tried[s.jobid] and not tushitaTriedJobs[s.jobid] then
 				tushitaTriedJobs[s.jobid] = true; tried[s.jobid] = true
-				SetHopNotice("Found Server: " .. string.sub(tostring(s.jobid), 1, 8), NOTICE_TTL, 45)
-				SetHopNotice("Hop to JobId: " .. tostring(s.jobid), NOTICE_TTL, 50)
+				SetHopNotice("Found " .. tostring(cnt) .. " Server", NOTICE_TTL, 45)
+				SetHopNotice("Hop to JobId: " .. tostring(s.jobid) .. " (" .. tostring(cnt) .. " sv)", NOTICE_TTL, 50)
 				pcall(Core.SaveConfig); SyncAutoLoadQueue()
 				pcall(function() browser:InvokeServer("teleport", s.jobid) end); task.wait(8)
 			end
@@ -1703,13 +1732,13 @@ local function HopToIndraTushita()
 	local randomJob = FetchRobloxFallbackServer()
 	if randomJob and browser then
 		tried[randomJob] = true
-		SetHopNotice("Found Server: " .. string.sub(randomJob, 1, 8), NOTICE_TTL, 45)
-		SetHopNotice("Hop to JobId: " .. randomJob, NOTICE_TTL, 50)
+		SetHopNotice("Found 1 Server", NOTICE_TTL, 45)
+		SetHopNotice("Hop to JobId: " .. randomJob .. " (1 sv)", NOTICE_TTL, 50)
 		pcall(Core.SaveConfig); SyncAutoLoadQueue()
 		pcall(function() browser:InvokeServer("teleport", randomJob) end)
 		task.wait(8)
 	else
-		task.wait(15)
+		task.wait(5)
 	end
 end
 
@@ -1869,12 +1898,12 @@ local TopHudLabel = nil
 local UpdatePillWidthByText = function(_) end
 do
 	local sg = Instance.new("ScreenGui")
-	sg.Name = "TawxmTopBar"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true; sg.DisplayOrder = 999
+	sg.Name = "TawxmTopBar"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true; sg.DisplayOrder = 999
 	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; sg.Parent = Core.GetGuiParent()
 
 	local toggleBtn = Instance.new("ImageButton")
 	toggleBtn.Name = "TawxmToggleBtn"; toggleBtn.AnchorPoint = Vector2.new(0, 0.5)
-	toggleBtn.Position = UDim2.new(0, 6, 0.5, 0); toggleBtn.Size = UDim2.fromOffset(36, 36)
+	toggleBtn.Position = UDim2.new(0, 8, 0.5, 0); toggleBtn.Size = UDim2.fromOffset(50, 50)
 	toggleBtn.BackgroundColor3 = Color3.fromRGB(8, 20, 36); toggleBtn.AutoButtonColor = false
 	toggleBtn.ScaleType = Enum.ScaleType.Crop; toggleBtn.Active = true; toggleBtn.ZIndex = 5
 	toggleBtn.Image = TOGGLE_BUTTON_TEXTURE; toggleBtn.Parent = sg
@@ -1888,7 +1917,7 @@ do
 		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(202, 138, 4)), ColorSequenceKeypoint.new(0.35, Color3.fromRGB(250, 204, 21)),
 		ColorSequenceKeypoint.new(0.70, Color3.fromRGB(254, 240, 138)), ColorSequenceKeypoint.new(1.00, Color3.fromRGB(202, 138, 4)),
 	})
-	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 1.6; btnStroke.Color = Color3.new(1, 1, 1); btnStroke.Parent = toggleBtn
+	local btnStroke = Instance.new("UIStroke"); btnStroke.Thickness = 1.8; btnStroke.Color = Color3.new(1, 1, 1); btnStroke.Parent = toggleBtn
 	local borderGrad = Instance.new("UIGradient"); borderGrad.Color = idleGrad; borderGrad.Parent = btnStroke
 
 	local frame = Instance.new("Frame"); frame.Name = "Pill"; frame.AnchorPoint = Vector2.new(0.5, 0)
@@ -1928,7 +1957,7 @@ do
 
 	local activeInput, dragStart, btnStart, isDragging = nil, Vector2.zero, UDim2.new(), false
 	toggleBtn.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch then
 			activeInput = input; dragStart = input.Position; btnStart = toggleBtn.Position; isDragging = false
 		end
 	end)
@@ -1975,7 +2004,7 @@ local Fluent = LoadRemoteLua("https://cdn.rblxscripts.net/ui-libraries/fluent/5a
 local statusParagraphs, Window, fallbackFrame = {}, nil, nil
 if Fluent and type(Fluent.CreateWindow) == "function" then
 	local okWin, win = pcall(function()
-		return Fluent:CreateWindow({ Title = "tawxm", SubTitle = "NgThanhTam", TabWidth = 132, Size = UDim2.fromOffset(480, 370), Acrylic = false, Theme = "Dark", MinimizeKey = Enum.KeyCode.LeftControl })
+		return Fluent:CreateWindow({ Title = "tawxm", SubTitle = "NgThanhTam", TabWidth = 116, Size = UDim2.fromOffset(435, 330), Acrylic = false, Theme = "Dark", MinimizeKey = Enum.KeyCode.LeftControl })
 	end)
 	if okWin and win then Window = win end
 end
@@ -2020,15 +2049,11 @@ if Window then
 		AddDropdown(Tabs.Hop, "HopTarget", "Hop Target", HopTargets, Config.HopTarget, function(v)
 			Config.HopTarget = tostring(v or Config.HopTarget); Core.MarkConfigDirty(false)
 			CharNav.ResetDomainState(); checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
-			SetHopNotice("Hop Target Selected: " .. Config.HopTarget, NOTICE_TTL, 20)
 		end)
 		AddToggle(Tabs.Hop, "AutoHop", "Auto Hop", Config.AutoHop, function(v)
-			Config.AutoHop = v; checkMissingSince = nil; noServerRetryAt = 0; hopAttemptedThisServer = false
+			Config.AutoHop = v; checkMissingSince = v and os.clock() or nil; noServerRetryAt = 0; hopAttemptedThisServer = false
 			Core.MarkConfigDirty(false); SetTopBarWorking(Config.AutoHop or hopInFlight)
-			if v then
-				SetHopNotice("Check Event 5s -> Hop Target: " .. Config.HopTarget, NOTICE_TTL, 25)
-				CheckBossSeaMismatch(Config.HopTarget, false)
-			end
+			if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
 		end)
 	end
 
@@ -2049,8 +2074,9 @@ if Window then
 							local l = string.format("#%d | %s/%d | %s", i, tostring(e.players or "?"), e.maxPlayers or 12, string.sub(e.jobId, 1, 8))
 							manualServerMap[l] = e; table.insert(labels, l)
 						end
-						if #labels == 0 then labels = { "No Server Found for " .. tName }; selectedManualLabel = nil
+						if #labels == 0 then labels = { "No server " .. tName }; selectedManualLabel = nil
 						else selectedManualLabel = labels[1] end
+						SetHopNotice("Found " .. tostring(#entries) .. " Server", NOTICE_TTL, 30)
 						if ServerDropdownOpt and ServerDropdownOpt.SetValues then pcall(function() ServerDropdownOpt:SetValues(labels) end) end
 						if ServerDropdownOpt and ServerDropdownOpt.SetValue and selectedManualLabel then pcall(function() ServerDropdownOpt:SetValue(selectedManualLabel) end) end
 					end)
@@ -2067,15 +2093,15 @@ if Window then
 	end
 
 	if Tabs.Farm then
-		AddToggle(Tabs.Farm, "AutoFarmTarget", "Auto Farm Target", Config.AutoFarmTarget, function(v) Config.AutoFarmTarget = v; Core.MarkConfigDirty(false); if v then SetHopNotice("Auto Farm Target: " .. Config.HopTarget, NOTICE_TTL, 15) end end)
-		AddToggle(Tabs.Farm, "AutoPirate", "Auto Raid Sea Castle (Hop)", Config.AutoPirate, function(v) Config.AutoPirate = v; lastRaidHopAt = 0; raidMissingSince = nil; Core.MarkConfigDirty(false); if v then SetHopNotice("Auto Raid Sea Castle (Hop)", NOTICE_TTL, 15) end end)
+		AddToggle(Tabs.Farm, "AutoFarmTarget", "Auto Farm Target", Config.AutoFarmTarget, function(v) Config.AutoFarmTarget = v; Core.MarkConfigDirty(false) end)
+		AddToggle(Tabs.Farm, "AutoPirate", "Auto Raid Sea Castle (Hop)", Config.AutoPirate, function(v) Config.AutoPirate = v; lastRaidHopAt = 0; raidMissingSince = nil; Core.MarkConfigDirty(false) end)
 		AddToggle(Tabs.Farm, "AutoYamaHop", "Auto Get Yama", Config.AutoYamaHop, function(v) Config.AutoYamaHop = v; Core.MarkConfigDirty(false); if v then task.spawn(RunAutoYamaLoop) end end)
 		AddToggle(Tabs.Farm, "AutoTushitaHop", "Auto Get Tushita", Config.AutoTushitaHop, function(v) Config.AutoTushitaHop = v; Core.MarkConfigDirty(false); if v then task.spawn(RunAutoTushitaLoop) end end)
 		AddToggle(Tabs.Farm, "AutoPullLever", "Auto Pull Lever", Config.AutoPullLever, function(v) Config.AutoPullLever = v; Core.MarkConfigDirty(false) end)
 		AddDropdown(Tabs.Farm, "SelectedHakiColor", "Haki Color", HakiColorOptions, Config.SelectedHakiColor, function(v) Config.SelectedHakiColor = tostring(v or Config.SelectedHakiColor); lastDealerCheck = 0; Core.MarkConfigDirty(false) end)
 		AddToggle(Tabs.Farm, "AutoBuyHakiColor", "Auto Buy Haki Color", Config.AutoBuyHakiColor, function(v) Config.AutoBuyHakiColor = v; lastDealerCheck = 0; lastBuyInvoke = 0; Core.MarkConfigDirty(false); if v then task.spawn(RunAutoBuyHakiLoop) end end)
 		pcall(function() Tabs.Farm:AddButton({ Title = "Fly To Barista Cousin & Check Haki", Callback = function() task.spawn(function() StepAutoBuyHaki(0.05, true) end) end }) end)
-		AddToggle(Tabs.Farm, "TweenToMirage", "Tween To Mirage Island", Config.TweenToMirage, function(v) Config.TweenToMirage = v; Core.MarkConfigDirty(false); BoatNav.Sync(); if v then SetHopNotice("Tween To Mirage Island", NOTICE_TTL, 15) end end)
+		AddToggle(Tabs.Farm, "TweenToMirage", "Tween To Mirage Island", Config.TweenToMirage, function(v) Config.TweenToMirage = v; Core.MarkConfigDirty(false); BoatNav.Sync() end)
 	end
 
 	if Tabs.ESP then
@@ -2087,7 +2113,7 @@ if Window then
 	if Tabs.Webhook then
 		pcall(function()
 			Tabs.Webhook:AddInput("WebhookUrl", { Title = "Webhook URL", Default = Config.WebhookUrl, Callback = function(v) Config.WebhookUrl = tostring(v or ""); Core.MarkConfigDirty(true) end })
-			Tabs.Webhook:AddButton({ Title = "Test Boss Webhook", Callback = function() task.spawn(function() Core.SendBossWebhook("Test Boss") end) end })
+			Tabs.Webhook:AddButton({ Title = "Test Boss Webhook", Callback = function() task.spawn(function() Core.SendBossWebhook("Test Boss", lastServerCountCache) end) end })
 		end)
 		AddToggle(Tabs.Webhook, "WarnWhenKillBoss", "Warn when kill boss", Config.WarnWhenKillBoss, function(v) Config.WarnWhenKillBoss = v; Core.MarkConfigDirty(true) end)
 	end
@@ -2096,7 +2122,7 @@ if Window then
 		AddDropdown(Tabs.Setting, "JoinTeam", "Join Team", TeamOptions, Config.JoinTeam, function(v) Config.JoinTeam = (v == "Pirates") and "Pirates" or "Marines"; Core.MarkConfigDirty(true); task.spawn(function() JoinTeam(Config.JoinTeam) end) end)
 		AddToggle(Tabs.Setting, "AutoLoadScript", "Auto Load Script", Config.AutoLoadScript, function(v) Config.AutoLoadScript = v; SyncAutoLoadQueue(); Core.MarkConfigDirty(false) end)
 		AddToggle(Tabs.Setting, "UseIslandPortals", "Use Island Portals", Config.UseIslandPortals, function(v) Config.UseIslandPortals = v; Core.MarkConfigDirty(false) end)
-		AddToggle(Tabs.Setting, "UseBoatForSeaEvent", "Use Boat (Sleigh -> Mirage)", Config.UseBoatForSeaEvent, function(v) Config.UseBoatForSeaEvent = v; Core.MarkConfigDirty(false); BoatNav.Sync(); if v then SetHopNotice("Boat Mode Enabled for Mirage Island", NOTICE_TTL, 15) end end)
+		AddToggle(Tabs.Setting, "UseBoatForSeaEvent", "Use Boat (Sleigh -> Mirage)", Config.UseBoatForSeaEvent, function(v) Config.UseBoatForSeaEvent = v; Core.MarkConfigDirty(false); BoatNav.Sync() end)
 		AddToggle(Tabs.Setting, "WalkOnWater", "Walk on Water", Config.WalkOnWater, function(v) Config.WalkOnWater = v; Core.MarkConfigDirty(false) end)
 		AddSlider(Tabs.Setting, "GlideSpeed", "Glide Speed", 60, 250, 0, Config.GlideSpeed, function(v) Config.GlideSpeed = v; Core.MarkConfigDirty(false) end)
 		AddToggle(Tabs.Setting, "FastAttack", "Fast Attack", Config.FastAttack, function(v) Config.FastAttack = v; Core.MarkConfigDirty(false) end)
@@ -2108,8 +2134,8 @@ if Window then
 	end
 	pcall(function() Window:SelectTab(1) end)
 else
-	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg.ResetOnSpawn = false; sg.Parent = Core.GetGuiParent()
-	local box = Instance.new("Frame"); box.Size = UDim2.fromOffset(260, 180); box.Position = UDim2.new(0, 52, 0.5, -90); box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Parent = sg
+	local sg = Instance.new("ScreenGui"); sg.Name = "TawxmFallbackUI"; sg:SetAttribute("TawxmUI", "1"); sg.ResetOnSpawn = false; sg.Parent = Core.GetGuiParent()
+	local box = Instance.new("Frame"); box.Size = UDim2.fromOffset(240, 160); box.Position = UDim2.new(0, 68, 0.5, -80); box.BackgroundColor3 = Color3.fromRGB(14, 20, 32); box.Parent = sg
 	fallbackFrame = box
 end
 
@@ -2128,7 +2154,7 @@ UpdateServerStatusTab = function()
 	local rem4h = FOUR_HOURS - (up % FOUR_HOURS); if rem4h >= FOUR_HOURS then rem4h = 0 end
 	local isFull, minsLeft = GetMoonState()
 	local vals = {
-		Moon = tostring(GetMoonPercent()) .. "%" .. (isFull and " (Full)" or (minsLeft and (" ~" .. tostring(math.floor(minsLeft)) .. "m") or "")),
+		Moon = tostring(GetMoonPercent()) .. "%" .. (isFull and " (Full)" or (minsLeft and (" ~" .. tostring(math.floor(minsLeft * 60)) .. "s") or "")),
 		Time = FormatHMS(up), Chalice = FormatHMS(rem4h),
 		Raid = select(1, CheckEventOrNpcPresent("Raid Castle")) and "Active" or "No raid",
 		Cake = tostring(Core.InvokeCommF("CakePrinceSpawner") or "Checking..."),
@@ -2173,15 +2199,17 @@ task.spawn(function()
 		SetTopBarWorking((Config.AutoHop and not hasTargetHere) or hopInFlight or Config.AutoPirate or BoatNav.running)
 		if hasTargetHere or not Config.AutoHop or seaMismatch then checkMissingSince = nil elseif not checkMissingSince then checkMissingSince = now end
 
-		if activeNoticeText and now < activeNoticeUntil then
-			SetTopBarText(activeNoticeText)
+		if hopInFlight or (hopOverrideText and now < hopOverrideUntil) then
+			SetTopBarText(hopOverrideText or activeNoticeText or "tawxm")
 		elseif Config.AutoHop and not seaMismatch and checkMissingSince and not hasTargetHere then
 			local remain = math.max(0, math.ceil(HOP_CHECK_SECONDS - (now - checkMissingSince)))
 			if remain > 0 then
-				SetTopBarText("Check Event " .. tostring(remain) .. "s -> Hop " .. targetName)
-			elseif not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= Config.HopDelay then
+				SetTopBarText("Check Event " .. tostring(remain) .. "s")
+			elseif not hopInFlight and not busy and now >= noServerRetryAt and (now - lastHopTry) >= 1 then
 				lastHopTry = now; task.spawn(function() HopToServer(targetName, false) end)
 			end
+		elseif activeNoticeText and now < activeNoticeUntil then
+			SetTopBarText(activeNoticeText)
 		else
 			SetTopBarText("tawxm")
 		end
@@ -2221,7 +2249,7 @@ RunService.Heartbeat:Connect(function(dt)
 			HookBossDeath(model, Config.HopTarget)
 			StepFollowTarget(bossPart, "Fight " .. tostring(Config.HopTarget), dt)
 		else
-			questStatusLabel = "Wait " .. tostring(Config.HopTarget) .. " (Hopping)"
+			questStatusLabel = "Wait " .. tostring(Config.HopTarget)
 			SetTopBarStatus(questStatusLabel, 3)
 			CharNav.ResetDomainState()
 		end
