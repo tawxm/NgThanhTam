@@ -26,7 +26,7 @@ envStore.__TAWXM_RUNNING__ = true
 local DEFAULT_AUTOLOAD_SCRIPT = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/tawxm/NgThanhTam/refs/heads/main/HopBoss.lua"))()'
 local TOGGLE_BUTTON_TEXTURE = "rbxassetid://121360214592634"
 local WEBHOOK_AVATAR_URL = "https://cdn.discordapp.com/attachments/1581165282922078328/1588748043384266894/file_0000000023d48211ada9f0d3d84e191e_1.png?ex=6b39b46b&is=6b3862eb&hm=741c79449b12773a953db80370a0b3a045b455065ce6632ee31c0d345ced0ac8&"
-local CONFIG_FILE_PATH = "tawxm_hopboss_config.json"
+local CONFIG_FILE_PATH = string.format("tawxm_hopboss_config_%d.json", tonumber(LocalPlayer.UserId) or 0)
 
 local FOUR_HOURS = 4 * 3600
 local CASTLE_POS = Vector3.new(-5060.4, 317.0, -3193.2)
@@ -69,6 +69,7 @@ local ISLAND_CENTERS = {
 	{ Name = "SeaCastle", Pos = Vector3.new(-5060.4, 317.0, -3193.2) },
 	{ Name = "Tiki", Pos = Vector3.new(-16798.4, 60.4, 290.1) },
 	{ Name = "Hydra", Pos = Vector3.new(5650.9, 1015.7, -350.4) },
+	{ Name = "GreatTree", Pos = Vector3.new(2828.0, 14896.0, 105.0) },
 	{ Name = "Mansion", Pos = Vector3.new(-12463.6, 376.8, -7566.1) },
 	{ Name = "Port", Pos = Vector3.new(-289.0, 43.0, 5580.0) },
 	{ Name = "SeaOfTreats", Pos = Vector3.new(-2095.0, 70.0, -12395.0) },
@@ -80,16 +81,19 @@ local ISLAND_CENTER_BY_NAME = {}
 for _, isl in ipairs(ISLAND_CENTERS) do ISLAND_CENTER_BY_NAME[isl.Name] = isl.Pos end
 
 local PORTAL_ROUTES = {
-	["SeaCastle->Hydra"] = { Name = "SeaToHydra", DestIsland = "Hydra", Entrance = CONG.SeaToHydra, Dest = CONG.HydraToSea },
-	["Hydra->SeaCastle"] = { Name = "HydraToSea", DestIsland = "SeaCastle", Entrance = CONG.HydraToSea, Dest = CONG.SeaToHydra },
-	["SeaCastle->Mansion"] = { Name = "SeaToMansion", DestIsland = "Mansion", Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
-	["Mansion->SeaCastle"] = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.MansionToSea },
-	["SeaCastle->Tiki"] = { Name = "SeaToTiki", DestIsland = "Tiki", Entrance = CONG.SeaToTiki, Dest = CONG.TikiToSea },
-	["Tiki->SeaCastle"] = { Name = "TikiToSea", DestIsland = "SeaCastle", Entrance = CONG.TikiToSea, Dest = CONG.TikiToSea },
+	["SeaCastle->Hydra"]    = { Name = "SeaToHydra",   DestIsland = "Hydra",     Entrance = CONG.SeaToHydra,   Dest = CONG.HydraToSea },
+	["Hydra->SeaCastle"]    = { Name = "HydraToSea",   DestIsland = "SeaCastle", Entrance = CONG.HydraToSea,   Dest = CONG.SeaToHydra },
+	["SeaCastle->Mansion"]  = { Name = "SeaToMansion", DestIsland = "Mansion",   Entrance = CONG.SeaToMansion, Dest = CONG.MansionToSea },
+	["Mansion->SeaCastle"]  = { Name = "MansionToSea", DestIsland = "SeaCastle", Entrance = CONG.MansionToSea, Dest = CONG.SeaToMansion },
+	["SeaCastle->Tiki"]     = { Name = "SeaToTiki",    DestIsland = "Tiki",      Entrance = CONG.SeaToTiki,    Dest = CONG.TikiToSea },
+	["Tiki->SeaCastle"]     = { Name = "TikiToSea",    DestIsland = "SeaCastle", Entrance = CONG.TikiToSea,    Dest = CONG.SeaToTiki },
+	["GreatTree->SeaCastle"]= { Name = "HydraToSea",   DestIsland = "SeaCastle", Entrance = CONG.HydraToSea,   Dest = CONG.SeaToHydra },
+	["Port->SeaCastle"]     = { Name = "HydraToSea",   DestIsland = "SeaCastle", Entrance = CONG.HydraToSea,   Dest = CONG.SeaToHydra },
 }
 
 local HakiColorOptions = { "Pure Red", "Snow White", "Winter Sky" }
 local TeamOptions = { "Marines", "Pirates" }
+local DefaultBoatOptions = { "MarineGuider", "Sleigh", "Dinghy", "GoSoap", "Lantern", "PirateGrandBrigade", "MarineGrandBrigade" }
 
 local Config = {
 	AutoHop = false,
@@ -132,11 +136,12 @@ local Config = {
 	UseIslandPortals = true,
 	PortalMinDist = 1400,
 	UseBoatForSeaEvent = false,
+	SelectedBoat = "MarineGuider",
 	WalkOnWater = false,
 
 	EspPlayers = false,
 	EspBosses = false,
-	EspMirageGear = false,
+	EspSeaEventIslands = false,
 	EspColor = Color3.fromRGB(255, 60, 60),
 }
 
@@ -218,7 +223,11 @@ function Core.LoadConfig()
 		local v = decoded[k]
 		if v ~= nil and type(v) == type(defaultVal) then Config[k] = v end
 	end
+	if type(decoded.EspMirageGear) == "boolean" and decoded.EspSeaEventIslands == nil then
+		Config.EspSeaEventIslands = decoded.EspMirageGear
+	end
 	if Config.JoinTeam ~= "Pirates" and Config.JoinTeam ~= "Marines" then Config.JoinTeam = "Marines" end
+	if not Config.SelectedBoat or Config.SelectedBoat == "" then Config.SelectedBoat = "MarineGuider" end
 	return true
 end
 pcall(Core.LoadConfig)
@@ -466,7 +475,7 @@ local CharNav = {}
 local cachedChar, cachedHum, cachedHrp, cachedParts, lastPartCacheAt = nil, nil, nil, {}, 0
 local waterWalkPart = nil
 local portalState = { lastUseAt = 0, holdUntil = 0, lastPos = nil, lastRouteName = nil, stuckCount = 0 }
-local cakeDomainEntered, cakeDomainCooldownUntil = false, 0
+local cakeDomainEntered, cakeDomainCooldownUntil, lastCakeCallAt = false, 0, 0
 
 function CharNav.IsAlive(inst) return typeof(inst) == "Instance" and inst.Parent ~= nil end
 
@@ -522,10 +531,28 @@ function CharNav.NearestIsland(pos)
 	return bestName, bestDist
 end
 
+function CharNav.CallSantaOrDomain(reasonLabel)
+	local now = os.clock()
+	if (now - lastCakeCallAt) < 12 then return false end
+	lastCakeCallAt = now
+	SetActionBar("tween", reasonLabel or "Cake Domain")
+	pcall(function() Core.InvokeCommF("CakePrinceSpawner") end)
+	CharNav.TeleportDirect(CAKE_PRINCE_DOUGH_POS, CAKE_PRINCE_DOUGH_POS + Vector3.new(0, 0, -10))
+	return true
+end
+
 function CharNav.FindPortalRoute(fromPos, targetPos)
 	local fromIsland = CharNav.NearestIsland(fromPos)
 	local toIsland, distToCenter = CharNav.NearestIsland(targetPos)
 	if not fromIsland or not toIsland then return nil end
+	if fromIsland == "SeaOfTreats" and toIsland ~= "SeaOfTreats" then
+		return { Name = "SeaOfTreatsToCastle", DestIsland = "SeaCastle", Entrance = targetPos, Dest = CASTLE_POS, DirectCastle = true }
+	end
+	if fromIsland == "GreatTree" or fromIsland == "Port" then
+		if toIsland ~= fromIsland then
+			return PORTAL_ROUTES[fromIsland .. "->SeaCastle"]
+		end
+	end
 	local connectedIsland = toIsland
 	if not PORTAL_ROUTES[fromIsland .. "->" .. connectedIsland] and not PORTAL_ROUTES[fromIsland .. "->SeaCastle"] then
 		local bestLinked, bestLinkedDist = nil, math.huge
@@ -559,9 +586,20 @@ function CharNav.TryPortal(targetPos, dt, onStatus)
 	end
 	local route = CharNav.FindPortalRoute(hrp.Position, targetPos)
 	if not route then return false end
+	if route.DirectCastle then
+		local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
+		if onStatus then onStatus("Castle") end
+		CharNav.NoClip(); hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
+		local delta = CASTLE_POS - hrp.Position
+		local dist = delta.Magnitude
+		if dist <= 16 then return false end
+		local nextPos = dist > (Config.GlideSpeed * realDt) and (hrp.Position + delta.Unit * Config.GlideSpeed * realDt) or CASTLE_POS
+		hrp.CFrame = CFrame.lookAt(nextPos, CASTLE_POS)
+		return true
+	end
 	local curIsland = CharNav.NearestIsland(hrp.Position)
 	if curIsland == route.DestIsland and (hrp.Position - targetPos).Magnitude < Config.PortalMinDist then return false end
-	if (route.Dest - targetPos).Magnitude + 500 >= (hrp.Position - targetPos).Magnitude and curIsland ~= "SeaCastle" then return false end
+	if (route.Dest - targetPos).Magnitude + 500 >= (hrp.Position - targetPos).Magnitude and curIsland ~= "SeaCastle" and curIsland ~= "GreatTree" and curIsland ~= "Port" then return false end
 	portalState.lastDestIsland = route.DestIsland
 	local distToPortal = (hrp.Position - route.Entrance).Magnitude
 	if distToPortal > 16 then
@@ -630,7 +668,7 @@ function CharNav.EnterCakeDomainIfNeeded(bossName, targetPos, bossAlive, onStatu
 		if cakeDomainEntered and distToPortal > 400 and distToBoss > 600 then cakeDomainEntered = false end
 		if not cakeDomainEntered and distToPortal > 120 and distToPortal <= CAKE_QUEEN_CALL_MAX_DIST and now >= cakeDomainCooldownUntil then
 			cakeDomainEntered = true; cakeDomainCooldownUntil = now + 8
-			CharNav.TeleportDirect(CAKE_PRINCE_DOUGH_POS, targetPos)
+			CharNav.CallSantaOrDomain(bossName)
 			if onStatus then onStatus(bossName) end
 			return true
 		end
@@ -1277,9 +1315,36 @@ end
 AttackEngine.Start()
 
 -- =========================================================
--- BOAT NAV
+-- BOAT NAV & INVENTORY
 -- =========================================================
 local BoatNav = { lastAngle = 0, dropped = {}, running = false, throttle = 0, steer = 0, override = false, activeLabel = "Mirage Island" }
+
+local function GetOwnedBoats()
+	local boats = {}
+	local seen = {}
+	local function add(name)
+		if type(name) ~= "string" or name == "" then return end
+		local clean = name:gsub("^%s+", ""):gsub("%s+$", "")
+		if clean == "" or seen[clean] then return end
+		seen[clean] = true
+		table.insert(boats, clean)
+	end
+	add("MarineGuider")
+	local okRes, res = pcall(function() return Core.InvokeCommF("GetBoats") end)
+	if type(res) == "table" then
+		for k, v in pairs(res) do
+			if type(k) == "string" and (v == true or type(v) == "table") then add(k)
+			elseif type(v) == "string" then add(v) end
+		end
+	end
+	for _, n in ipairs(DefaultBoatOptions) do add(n) end
+	return boats
+end
+
+local function BuySelectedBoat(boatName)
+	local wanted = tostring(boatName or Config.SelectedBoat or "MarineGuider")
+	pcall(function() Core.InvokeCommF("BuyBoat", wanted) end)
+end
 
 function BoatNav.HookInput()
 	local ok, Input = pcall(function() return require(ReplicatedStorage.Controllers.BoatController.Input) end)
@@ -1505,7 +1570,7 @@ function BoatNav.RunLoop()
 					if boat then BoatNav.dropped[boat] = true end
 					SetActionBar("boat", "Buy boat")
 					if FlyBoatTo(DEALER, nil, "Buy boat") then
-						Core.InvokeCommF("BuyBoat", "Sleigh")
+						BuySelectedBoat(Config.SelectedBoat)
 						for _ = 1, 20 do task.wait(0.5); boat = FindNewestOwnedBoat(); if boat then break end end
 					end
 					if not boat then task.wait(2) end
@@ -1655,25 +1720,26 @@ local function StepFollowTarget(targetModel, targetPart, label, dt)
 	if CharNav.TryPortal(targetPart.Position, dt, function(dest) SetActionBar("tween", dest) end) then return end
 
 	local realDt = math.clamp((dt and dt > 0 and dt) or 0.016, 0.001, 0.05)
-	local anchorPart = (model and model:FindFirstChild("Head")) or targetPart
-	local targetPos = anchorPart.Position + Vector3.new(0, Config.HoverHeight, 0)
-	local delta = targetPos - hrp.Position
+	local headPart = (model and model:FindFirstChild("Head")) or targetPart
+	local hoverY = math.max(10, tonumber(Config.HoverHeight) or 14)
+	local aboveHeadPos = headPart.Position + Vector3.new(0, hoverY, 0)
+	local delta = aboveHeadPos - hrp.Position
 	local dist = delta.Magnitude
 	CharNav.NoClip(); hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 
 	if dist > 45 then
 		SetActionBar("tween", clean)
 		local maxStep = Config.GlideSpeed * realDt
-		local nextPos = dist > maxStep and (hrp.Position + delta.Unit * maxStep) or targetPos
-		hrp.CFrame = CFrame.lookAt(nextPos, anchorPart.Position)
+		local nextPos = dist > maxStep and (hrp.Position + delta.Unit * maxStep) or aboveHeadPos
+		hrp.CFrame = CFrame.lookAt(nextPos, headPart.Position)
 	else
 		SetActionBar("fight", clean)
-		hrp.CFrame = CFrame.lookAt(targetPos, anchorPart.Position)
+		hrp.CFrame = CFrame.lookAt(aboveHeadPos, headPart.Position)
 	end
 
 	EnableArmamentHaki()
-	if (anchorPart.Position - hrp.Position).Magnitude <= (Config.Range or 185) then
-		AttackEngine.AttackModel(model, anchorPart, Config.Range)
+	if (headPart.Position - hrp.Position).Magnitude <= (Config.Range or 185) then
+		AttackEngine.AttackModel(model, headPart, Config.Range)
 	end
 end
 
@@ -1953,7 +2019,7 @@ local function StepAutoPullLever(dt)
 end
 
 -- =========================================================
--- ESP
+-- SEA EVENT ISLAND ESP
 -- =========================================================
 local espFolder = Instance.new("Folder"); espFolder.Name = "TawxmESP"; espFolder.Parent = Core.GetGuiParent()
 local espObjects = {}
@@ -1971,7 +2037,7 @@ local function AttachESP(key, adornee, text, color)
 	local gui = espObjects[key]
 	if not gui or not gui.Parent then
 		gui = Instance.new("BillboardGui"); gui.Name = "EspTag"; gui.AlwaysOnTop = true; gui.MaxDistance = 20000
-		gui.Size = UDim2.fromOffset(170, 22); gui.StudsOffset = Vector3.new(0, 3.5, 0); gui.Parent = espFolder
+		gui.Size = UDim2.fromOffset(180, 22); gui.StudsOffset = Vector3.new(0, 3.5, 0); gui.Parent = espFolder
 		local lbl = Instance.new("TextLabel"); lbl.Name = "Lbl"; lbl.Size = UDim2.fromScale(1, 1); lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 11; lbl.TextStrokeTransparency = 0.2; lbl.Parent = gui
 		espObjects[key] = gui
@@ -1981,8 +2047,15 @@ local function AttachESP(key, adornee, text, color)
 	if lbl then lbl.Text = text; lbl.TextColor3 = color end
 end
 
+local SEA_EVENT_ISLANDS = {
+	{ Key = "Prehistoric", Label = "Prehistoric Island", Fn = FindPrehistoricIsland, Color = Color3.fromRGB(251, 146, 60) },
+	{ Key = "Kitsune", Label = "Kitsune Island", Fn = FindKitsuneIsland, Color = Color3.fromRGB(168, 85, 247) },
+	{ Key = "Mirage", Label = "Mirage Island", Fn = FindMirageIsland, Color = Color3.fromRGB(56, 189, 248) },
+	{ Key = "Frozen", Label = "Frozen Dimension", Fn = FindFrozenDimension, Color = Color3.fromRGB(125, 211, 252) },
+}
+
 local function RefreshESP()
-	if not Config.EspPlayers and not Config.EspBosses and not Config.EspMirageGear then ClearESP(); return end
+	if not Config.EspPlayers and not Config.EspBosses and not Config.EspSeaEventIslands then ClearESP(); return end
 	local seen = {}
 	local _, _, myHrp = CharNav.GetState()
 	local cam = workspace.CurrentCamera
@@ -2008,14 +2081,21 @@ local function RefreshESP()
 			end
 		end
 	end
-	if Config.EspMirageGear then
-		local isl = FindMirageIsland()
-		if isl then
-			local pivotPos = isl:GetPivot().Position
-			local anchor = isl:FindFirstChildWhichIsA("BasePart", true)
-			if anchor then local k = "M_Island"; seen[k] = true; AttachESP(k, anchor, string.format("Mirage [%s]", FormatDistanceMeters(originPos, pivotPos)), Color3.fromRGB(56, 189, 248)) end
-			local gear = FindBlueGear(isl)
-			if gear then local gk = "M_Gear"; seen[gk] = true; AttachESP(gk, gear, string.format("Gear [%s]", FormatDistanceMeters(originPos, gear.Position)), Color3.fromRGB(34, 211, 238)) end
+	if Config.EspSeaEventIslands then
+		for _, info in ipairs(SEA_EVENT_ISLANDS) do
+			local isl = info.Fn()
+			if isl then
+				local pivotPos = isl:GetPivot().Position
+				local anchor = isl:FindFirstChildWhichIsA("BasePart", true)
+				if anchor then
+					local k = "I_" .. info.Key; seen[k] = true
+					AttachESP(k, anchor, string.format("%s [%s]", info.Label, FormatDistanceMeters(originPos, pivotPos)), info.Color)
+				end
+				if info.Key == "Mirage" then
+					local gear = FindBlueGear(isl)
+					if gear then local gk = "M_Gear"; seen[gk] = true; AttachESP(gk, gear, string.format("Gear [%s]", FormatDistanceMeters(originPos, gear.Position)), Color3.fromRGB(34, 211, 238)) end
+				end
+			end
 		end
 	end
 	for k, gui in pairs(espObjects) do if not seen[k] then pcall(function() gui:Destroy() end); espObjects[k] = nil end end
@@ -2147,13 +2227,16 @@ local function HideBuiltinScriptNowToggle()
 					if n:find("toggle", 1, true) and (n:find("scriptnow", 1, true) or n:find("sn", 1, true) or n:find("ui", 1, true)) then
 						obj.Enabled = false; obj:Destroy()
 					end
-				elseif (obj:IsA("ImageButton") or obj:IsA("TextButton")) and not obj:IsDescendantOf(Core.GetGuiParent():FindFirstChild("TawxmTopBar")) then
+				elseif obj:IsA("GuiButton") then
 					local gui = obj:FindFirstAncestorOfClass("ScreenGui")
 					if gui and gui.Name ~= "TawxmTopBar" and gui.Name ~= "TawxmFallbackUI" and gui.Name ~= "TawxmESP" then
+						local txt = string.lower(tostring((obj:IsA("TextButton") and obj.Text) or ""))
 						local n = string.lower(obj.Name)
-						local isSmallCornerBtn = (obj.AbsoluteSize.X <= 72 and obj.AbsoluteSize.Y <= 72)
-						if (n:find("toggle", 1, true) or n:find("open", 1, true) or n:find("minimize", 1, true)) and isSmallCornerBtn then
+						local isScriptNowBtn = (txt == "scriptnow" or txt:find("scriptnow", 1, true) or n:find("scriptnow", 1, true) or n:find("sn_toggle", 1, true))
+						local isSmallCornerBtn = (obj.AbsoluteSize.X <= 120 and obj.AbsoluteSize.Y <= 72) and (n:find("toggle", 1, true) or n:find("open", 1, true) or n:find("minimize", 1, true))
+						if isScriptNowBtn or isSmallCornerBtn then
 							obj.Visible = false
+							pcall(function() obj:Destroy() end)
 						end
 					end
 				end
@@ -2181,7 +2264,7 @@ if SN and type(SN.CreateWindow) == "function" then
 		return SN:CreateWindow({
 			Title = "tawxm", Subtitle = "NgThanhTam", ToggleKey = Enum.KeyCode.RightShift,
 			Size = UDim2.fromOffset(470, 360), Theme = "Dark", Accent = Color3.fromRGB(79, 140, 255),
-			ConfigFolder = "tawxm_HopBoss", AutoSave = false, ShowToggleButton = false,
+			ConfigFolder = "tawxm_HopBoss_" .. tostring(LocalPlayer.UserId), AutoSave = false, ShowToggleButton = false,
 			OnClose = function() serverAlive = false end,
 		})
 	end)
@@ -2200,6 +2283,13 @@ end
 
 task.delay(0.3, HideBuiltinScriptNowToggle)
 task.delay(1.2, HideBuiltinScriptNowToggle)
+task.spawn(function()
+	for _ = 1, 15 do
+		if not Core.Alive() then break end
+		HideBuiltinScriptNowToggle()
+		task.wait(1)
+	end
+end)
 
 if Window then
 	local TabServer = Window:CreateTab({ Name = "Server", Icon = "info" })
@@ -2233,9 +2323,12 @@ if Window then
 		Name = "Auto Hop", Description = "Switch server when target is missing", Default = Config.AutoHop, Flag = "AutoHop",
 		Callback = function(on)
 			Config.AutoHop = on == true; checkMissingSince = Config.AutoHop and os.clock() or nil; noServerRetryAt = 0; hopAttemptedThisServer = false; seaTravelAttempted = false
+			hopInFlight = false; busy = false
 			Core.MarkConfigDirty(false); SetTopBarWorking(Config.AutoHop or hopInFlight)
-			if Config.AutoHop then CheckBossSeaMismatch(Config.HopTarget, false) end
-			if not Config.AutoHop and not HasAnyActionBarFeature() then ClearActionBar() end
+			if Config.AutoHop then
+				CheckBossSeaMismatch(Config.HopTarget, false)
+				task.spawn(function() HopToServer(Config.HopTarget, true) end)
+			elseif not HasAnyActionBarFeature() then ClearActionBar() end
 		end,
 	})
 
@@ -2379,7 +2472,7 @@ if Window then
 	local secESP = TabESP:CreateSection("Visual")
 	UI_Controls.EspPlayers = secESP:CreateToggle({ Name = "Player ESP", Default = Config.EspPlayers, Flag = "EspPlayers", Callback = function(on) Config.EspPlayers = on == true; RefreshESP(); Core.MarkConfigDirty(false) end })
 	UI_Controls.EspBosses = secESP:CreateToggle({ Name = "Boss ESP", Default = Config.EspBosses, Flag = "EspBosses", Callback = function(on) Config.EspBosses = on == true; RefreshESP(); Core.MarkConfigDirty(false) end })
-	UI_Controls.EspMirageGear = secESP:CreateToggle({ Name = "Mirage & Gear ESP", Default = Config.EspMirageGear, Flag = "EspMirageGear", Callback = function(on) Config.EspMirageGear = on == true; RefreshESP(); Core.MarkConfigDirty(false) end })
+	UI_Controls.EspSeaEventIslands = secESP:CreateToggle({ Name = "Sea Event Island ESP", Default = Config.EspSeaEventIslands, Flag = "EspSeaEventIslands", Callback = function(on) Config.EspSeaEventIslands = on == true; RefreshESP(); Core.MarkConfigDirty(false) end })
 	secESP:CreateColorPicker({ Name = "ESP Color", Default = Config.EspColor, Flag = "EspColor", Callback = function(color) Config.EspColor = color; RefreshESP() end })
 
 	local TabHook = Window:CreateTab({ Name = "Webhook", Icon = "bell" })
@@ -2393,9 +2486,21 @@ if Window then
 	UI_Controls.JoinTeam = secSet:CreateDropdown({ Name = "Join Team", Options = TeamOptions, Default = Config.JoinTeam, Flag = "JoinTeam", Callback = function(v) Config.JoinTeam = (v == "Pirates") and "Pirates" or "Marines"; Core.MarkConfigDirty(true); task.spawn(function() JoinTeam(Config.JoinTeam) end) end })
 	UI_Controls.AutoLoadScript = secSet:CreateToggle({ Name = "Auto Load Script", Default = Config.AutoLoadScript, Flag = "AutoLoadScript", Callback = function(on) Config.AutoLoadScript = on == true; SyncAutoLoadQueue(); Core.MarkConfigDirty(false) end })
 	UI_Controls.UseIslandPortals = secSet:CreateToggle({ Name = "Use Island Portals", Default = Config.UseIslandPortals, Flag = "UseIslandPortals", Callback = function(on) Config.UseIslandPortals = on == true; Core.MarkConfigDirty(false) end })
-	UI_Controls.UseBoatForSeaEvent = secSet:CreateToggle({ Name = "Use Boat (Sleigh -> Mirage)", Default = Config.UseBoatForSeaEvent, Flag = "UseBoatForSeaEvent", Callback = function(on) Config.UseBoatForSeaEvent = on == true; Core.MarkConfigDirty(false); BoatNav.Sync() end })
+
+	local boatOpts = GetOwnedBoats()
+	if not table.find(boatOpts, Config.SelectedBoat) then table.insert(boatOpts, 1, Config.SelectedBoat) end
+	UI_Controls.SelectedBoat = secSet:CreateDropdown({
+		Name = "Select Boat", Options = boatOpts, Default = Config.SelectedBoat, Flag = "SelectedBoat",
+		Callback = function(v)
+			Config.SelectedBoat = tostring(v or "MarineGuider")
+			Core.MarkConfigDirty(true)
+			task.spawn(function() BuySelectedBoat(Config.SelectedBoat) end)
+		end,
+	})
+	UI_Controls.UseBoatForSeaEvent = secSet:CreateToggle({ Name = "Use Boat (Select -> Sea Event)", Default = Config.UseBoatForSeaEvent, Flag = "UseBoatForSeaEvent", Callback = function(on) Config.UseBoatForSeaEvent = on == true; Core.MarkConfigDirty(false); BoatNav.Sync() end })
 	UI_Controls.WalkOnWater = secSet:CreateToggle({ Name = "Walk on Water", Default = Config.WalkOnWater, Flag = "WalkOnWater", Callback = function(on) Config.WalkOnWater = on == true; Core.MarkConfigDirty(false) end })
 	secSet:CreateSlider({ Name = "Glide Speed", Min = 60, Max = 250, Default = Config.GlideSpeed, Step = 5, Suffix = " studs", Flag = "GlideSpeed", Callback = function(n) Config.GlideSpeed = tonumber(n) or Config.GlideSpeed; Core.MarkConfigDirty(false) end })
+	secSet:CreateSlider({ Name = "Hover Height", Min = 8, Max = 40, Default = Config.HoverHeight, Step = 1, Suffix = " studs", Flag = "HoverHeight", Callback = function(n) Config.HoverHeight = tonumber(n) or Config.HoverHeight; Core.MarkConfigDirty(false) end })
 	UI_Controls.FastAttack = secSet:CreateToggle({ Name = "Fast Attack", Default = Config.FastAttack, Flag = "FastAttack", Callback = function(on) Config.FastAttack = on == true; Core.MarkConfigDirty(false) end })
 	UI_Controls.AutoEquipWhenFarming = secSet:CreateToggle({ Name = "Auto Equip When Farming", Default = Config.AutoEquipWhenFarming, Flag = "AutoEquipWhenFarming", Callback = function(on) Config.AutoEquipWhenFarming = on == true; Core.MarkConfigDirty(false) end })
 	UI_Controls.DoubleDamage = secSet:CreateToggle({ Name = "Double Damage Melee+Fruit", Default = Config.DoubleDamage, Flag = "DoubleDamage", Callback = function(on) Config.DoubleDamage = on == true; Core.MarkConfigDirty(false) end })
