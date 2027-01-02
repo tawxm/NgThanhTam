@@ -66,7 +66,7 @@ local GATE_DEFS = {
 	SeaToTiki    = { Folder = "Boat Castle", Model = "MapTeleportC", Fallback = CONG.SeaToTiki,    DestIsland = "Tiki" },
 }
 
-local function GetLiveGatePos(gateKey)
+function GetLiveGatePos(gateKey)
 	local def = GATE_DEFS[gateKey]
 	if not def then return nil, false end
 	local map = workspace:FindFirstChild("Map")
@@ -176,7 +176,7 @@ task.spawn(function()
 	end)
 end)
 
-local function SendGameNotification(colorName, text)
+function SendGameNotification(colorName, text)
 	local msg = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if msg == "" then return end
 	local formatted = "<Color=" .. tostring(colorName or "Yellow") .. ">" .. msg .. "<Color=/>"
@@ -221,7 +221,7 @@ function Core.GetGuiParent()
 	return LocalPlayer:WaitForChild("PlayerGui", 5)
 end
 
-local function DestroyOldUI()
+function DestroyOldUI()
 	pcall(function()
 		if envStore.__TAWXM_SN_WINDOW__ and type(envStore.__TAWXM_SN_WINDOW__.Destroy) == "function" then
 			pcall(function() envStore.__TAWXM_SN_WINDOW__:Destroy() end)
@@ -244,7 +244,7 @@ local function DestroyOldUI()
 end
 DestroyOldUI()
 
-local function CanFileIO()
+function CanFileIO()
 	return type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function"
 end
 
@@ -323,7 +323,7 @@ function Core.CommE()
 	return (commE and commE:IsA("RemoteEvent")) and commE or nil
 end
 
-local function GetCurrentSea()
+function GetCurrentSea()
 	local SeaByPlaceId = {
 		[2753915549] = "Sea 1", [4442272183] = "Sea 2", [7449423635] = "Sea 3",
 		[79091703265657] = "Sea 2", [100117331123089] = "Sea 3",
@@ -430,14 +430,14 @@ local actionBarExpiresAt = 0
 local lastActionBarText = ""
 local lastActionBarAt = 0
 
-local function ClearActionBar()
+function ClearActionBar()
 	actionBarExpiresAt = 0
 	lastActionBarText = ""
 	lastActionBarAt = 0
 	SetTopBarText("Idle")
 end
 
-local function SetActionBar(kind, detail)
+function SetActionBar(kind, detail)
 	local text
 	if kind == "boat" then
 		text = (detail and detail ~= "" and detail) or "Drive boat"
@@ -456,7 +456,7 @@ local function SetActionBar(kind, detail)
 end
 
 local NoticeThrottle = { lastKey = "", lastAt = 0 }
-local function PushUINotice(title, content, duration, colorName)
+function PushUINotice(title, content, duration, colorName)
 	local msg = tostring(content or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if msg == "" then return end
 	local key = tostring(title or "tawxm") .. "|" .. msg:gsub("%d+", "#")
@@ -482,9 +482,9 @@ local function PushUINotice(title, content, duration, colorName)
 	SendGameNotification(col, (title and title ~= "" and (title .. ": ") or "") .. msg)
 end
 
-local function PushNotice(txt, ttl) PushUINotice("tawxm", txt, ttl or NOTICE_TTL, "Green") end
-local function SetHopNotice(txt, ttl) PushUINotice("Auto Hop", txt, ttl or NOTICE_TTL, "Red") end
-local function SetTopBarStatus(txt, _)
+function PushNotice(txt, ttl) PushUINotice("tawxm", txt, ttl or NOTICE_TTL, "Green") end
+function SetHopNotice(txt, ttl) PushUINotice("Auto Hop", txt, ttl or NOTICE_TTL, "Red") end
+function SetTopBarStatus(txt, _)
 	local s = tostring(txt or "")
 	local low = string.lower(s)
 	if low:find("boat", 1, true) or low:find("sleigh", 1, true) or low:find("seat", 1, true) or low:find("reverse", 1, true) then
@@ -498,7 +498,7 @@ local function SetTopBarStatus(txt, _)
 	end
 end
 
-local function HasAnyActionBarFeature()
+function HasAnyActionBarFeature()
 	return Config.AutoFarmTarget
 		or Config.AutoPirate
 		or Config.TweenToMirage
@@ -511,7 +511,7 @@ local function HasAnyActionBarFeature()
 		or Config.AutoBuyHakiColor
 end
 
-local function SetToggleValue(key, val)
+function SetToggleValue(key, val)
 	Config[key] = val
 	Core.MarkConfigDirty(false)
 	local ctrl = UI_Controls[key]
@@ -771,7 +771,7 @@ local joinServerClock = os.clock()
 local lastTeamJoinAt, lastBusoToggle, lastSeaTravelAt = 0, 0, 0
 local queuedForCurrentTeleport = false
 
-local function JoinTeam(teamName)
+function JoinTeam(teamName)
 	local wanted = (teamName == "Pirates") and "Pirates" or "Marines"
 	if LocalPlayer.Team and LocalPlayer.Team.Name == wanted then return true end
 	local now = os.clock()
@@ -785,7 +785,7 @@ local function JoinTeam(teamName)
 	return LocalPlayer.Team and LocalPlayer.Team.Name == wanted
 end
 
-local function EnableArmamentHaki()
+function EnableArmamentHaki()
 	local char = LocalPlayer.Character
 	if not char or char:FindFirstChild("HasBuso") then return end
 	local now = os.clock()
@@ -793,7 +793,7 @@ local function EnableArmamentHaki()
 	lastBusoToggle = now; Core.InvokeCommF("Buso")
 end
 
-local function QueueScriptOnTeleportOnce(code)
+function QueueScriptOnTeleportOnce(code)
 	if queuedForCurrentTeleport or type(code) ~= "string" or code == "" then return end
 	local q = (type(queue_on_teleport) == "function" and queue_on_teleport)
 		or (type(syn) == "table" and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
@@ -801,11 +801,11 @@ local function QueueScriptOnTeleportOnce(code)
 	if q then queuedForCurrentTeleport = true; pcall(q, code) end
 end
 
-local function SyncAutoLoadQueue()
+function SyncAutoLoadQueue()
 	if Config.AutoLoadScript then QueueScriptOnTeleportOnce(DEFAULT_AUTOLOAD_SCRIPT) end
 end
 
-local function PrepareForTeleport()
+function PrepareForTeleport()
 	pcall(Core.SaveConfig)
 	SyncAutoLoadQueue()
 	DestroyOldUI()
@@ -822,12 +822,12 @@ LocalPlayer.CharacterAdded:Connect(function()
 	task.wait(0.8); JoinTeam(Config.JoinTeam); EnableArmamentHaki()
 end)
 
-local function GetBackpack()
+function GetBackpack()
 	local bp = LocalPlayer:FindFirstChildOfClass("Backpack") or LocalPlayer:FindFirstChild("Backpack")
 	return CharNav.IsAlive(bp) and bp or nil
 end
 
-local function FindToolAnywhere(name)
+function FindToolAnywhere(name)
 	local needle = string.lower(tostring(name or ""))
 	if needle == "" then return nil end
 	for _, place in ipairs({ LocalPlayer.Character, GetBackpack() }) do
@@ -845,7 +845,7 @@ local itemValuesCache = { data = {}, ok = false, at = 0, fetching = false }
 local gcCache = { items = {}, at = 0, scanning = false }
 local WANTED_GC_ITEMS = { ["Mirror Fractal"] = true, Yama = true, Tushita = true }
 
-local function RefreshItemValues(force)
+function RefreshItemValues(force)
 	local now = os.clock()
 	if itemValuesCache.fetching then return itemValuesCache.data, itemValuesCache.ok end
 	if not force and (now - itemValuesCache.at) < 10 and next(itemValuesCache.data) ~= nil then return itemValuesCache.data, itemValuesCache.ok end
@@ -873,7 +873,7 @@ local function RefreshItemValues(force)
 	return itemValuesCache.data, itemValuesCache.ok
 end
 
-local function ScanGCItems(force)
+function ScanGCItems(force)
 	local now = os.clock()
 	if gcCache.scanning then return gcCache.items end
 	if not force and (now - gcCache.at) < 12 then return gcCache.items end
@@ -897,14 +897,14 @@ local function ScanGCItems(force)
 	return gcCache.items
 end
 
-local function HasItemFromRemote(itemName, force)
+function HasItemFromRemote(itemName, force)
 	local items, ok = RefreshItemValues(force)
 	if ok and items[itemName] and items[itemName].IsOwned == true then return true end
 	if FindToolAnywhere(itemName) then return true end
 	return ScanGCItems(false)[string.lower(tostring(itemName or ""))] == true
 end
 
-local function FindIslandByNames(names)
+function FindIslandByNames(names)
 	local map = workspace:FindFirstChild("Map")
 	local wo = workspace:FindFirstChild("_WorldOrigin")
 	local locations = wo and wo:FindFirstChild("Locations")
@@ -918,12 +918,12 @@ local function FindIslandByNames(names)
 	return nil
 end
 
-local function FindMirageIsland() return FindIslandByNames({ "MysticIsland", "Mirage Island" }) end
-local function FindPrehistoricIsland() return FindIslandByNames({ "PrehistoricIsland", "Prehistoric Island" }) end
-local function FindKitsuneIsland() return FindIslandByNames({ "KitsuneIsland", "Kitsune Island" }) end
-local function FindFrozenDimension() return FindIslandByNames({ "FrozenDimension", "Frozen Dimension" }) end
+function FindMirageIsland() return FindIslandByNames({ "MysticIsland", "Mirage Island" }) end
+function FindPrehistoricIsland() return FindIslandByNames({ "PrehistoricIsland", "Prehistoric Island" }) end
+function FindKitsuneIsland() return FindIslandByNames({ "KitsuneIsland", "Kitsune Island" }) end
+function FindFrozenDimension() return FindIslandByNames({ "FrozenDimension", "Frozen Dimension" }) end
 
-local function FindBlueGear(island)
+function FindBlueGear(island)
 	if not island then return nil end
 	for _, v in ipairs(island:GetDescendants()) do
 		if v:IsA("MeshPart") and string.find(tostring(v.MeshId or ""), BLUE_GEAR_MESH_ID, 1, true) and v.Transparency < 1 then return v end
@@ -931,7 +931,7 @@ local function FindBlueGear(island)
 	return nil
 end
 
-local function GetMoonState()
+function GetMoonState()
 	local isFull, minsLeft = false, nil
 	local m = string.lower(tostring(Lighting.MoonTextureId or ""))
 	if m:find("9709149431", 1, true) or m:find("full", 1, true) then isFull = true end
@@ -948,7 +948,7 @@ local function GetMoonState()
 	return isFull, minsLeft
 end
 
-local function GetServerUptimeSec()
+function GetServerUptimeSec()
 	local wo = workspace:FindFirstChild("_WorldOrigin")
 	local locations = wo and wo:FindFirstChild("Locations")
 	if locations and type(workspace.GetServerTimeNow) == "function" then
@@ -967,12 +967,12 @@ local function GetServerUptimeSec()
 	return math.max(0, math.floor(os.clock() - joinServerClock))
 end
 
-local function IsBossTarget(name) return BossTargets[name] == true end
-local function IsHakiColorTarget(name) return HakiColorTargets[name] == true end
-local function IsEventTarget(name) return EventTargets[name] == true end
-local function IsIslandTarget(name) return IslandTargets[name] == true end
+function IsBossTarget(name) return BossTargets[name] == true end
+function IsHakiColorTarget(name) return HakiColorTargets[name] == true end
+function IsEventTarget(name) return EventTargets[name] == true end
+function IsIslandTarget(name) return IslandTargets[name] == true end
 
-local function CheckEventOrNpcPresent(targetName)
+function CheckEventOrNpcPresent(targetName)
 	local isFull, minsLeft = GetMoonState()
 	if targetName == "FullMoon" then
 		if isFull then return true, "Full Moon 100%" end
@@ -1007,7 +1007,7 @@ if type(game.JobId) == "string" and game.JobId ~= "" then tried[game.JobId] = tr
 local checkMissingSince, noServerRetryAt, forceFreshNextHop = nil, 0, false
 local tushitaTriedJobs = {}
 
-local function NormalizeServerEntry(s)
+function NormalizeServerEntry(s)
 	if type(s) ~= "table" then return nil end
 	local jobId = s.jobid or s.jobId or s.id or s.guid
 	if type(jobId) ~= "string" or jobId == "" or jobId == game.JobId or tried[jobId] then return nil end
@@ -1019,7 +1019,7 @@ local function NormalizeServerEntry(s)
 	}
 end
 
-local function EntryMatchesTarget(entryName, targetName, apiName)
+function EntryMatchesTarget(entryName, targetName, apiName)
 	local e, t, a = string.lower(entryName or ""), string.lower(targetName or ""), string.lower(apiName or "")
 	if e == "" or e == a or e == t or (a ~= "" and e:find(a, 1, true)) then return true end
 	if IsHakiColorTarget(targetName) then return e:find(t, 1, true) or e:find("haki", 1, true) or e:find("aura", 1, true) or e:find("color", 1, true) end
@@ -1036,7 +1036,7 @@ local function EntryMatchesTarget(entryName, targetName, apiName)
 	return false
 end
 
-local function FetchServersForTarget(targetName, forceFresh)
+function FetchServersForTarget(targetName, forceFresh)
 	local entries, seen = {}, {}
 	for _, apiName in ipairs(ApiTargetAliases[targetName] or { targetName }) do
 		local url = "https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode(apiName)
@@ -1066,7 +1066,7 @@ local function FetchServersForTarget(targetName, forceFresh)
 	return entries
 end
 
-local function FetchRobloxFallbackServer()
+function FetchRobloxFallbackServer()
 	local cursor, bestId, bestPlayers = "", nil, math.huge
 	for _ = 1, 3 do
 		local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s", game.PlaceId, cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or "")
@@ -1084,13 +1084,13 @@ local function FetchRobloxFallbackServer()
 	return bestId
 end
 
-local function FetchServer(targetName, forceFresh)
+function FetchServer(targetName, forceFresh)
 	local list = FetchServersForTarget(targetName, forceFresh)
 	for _, s in ipairs(list) do if not tried[s.jobId] then return s.jobId, #list end end
 	return FetchRobloxFallbackServer(), #list
 end
 
-local function TravelToSea(requiredSea)
+function TravelToSea(requiredSea)
 	local args = SeaTravelArgs[requiredSea]
 	if not args then return false end
 	local now = os.clock()
@@ -1103,11 +1103,11 @@ local function TravelToSea(requiredSea)
 	return true
 end
 
-local function CanAutoSeaTravel(targetName, immediate)
+function CanAutoSeaTravel(targetName, immediate)
 	return immediate == true or (Config.AutoHop == true and Config.HopTarget == targetName)
 end
 
-local function CheckBossSeaMismatch(targetName, immediate)
+function CheckBossSeaMismatch(targetName, immediate)
 	if not IsBossTarget(targetName) then return false end
 	local requiredSea = BossSeaMap[targetName]
 	local currentSea = GetCurrentSea()
@@ -1117,7 +1117,7 @@ local function CheckBossSeaMismatch(targetName, immediate)
 	return false
 end
 
-local function SkipFailedJobAndHop(reason)
+function SkipFailedJobAndHop(reason)
 	pcall(function() GuiService:ClearError() end)
 	if lastJobId and lastJobId ~= "" then tried[lastJobId] = true end
 	busy, hopInFlight, hopAttemptedThisServer, queuedForCurrentTeleport = false, false, false, false
@@ -1126,7 +1126,7 @@ local function SkipFailedJobAndHop(reason)
 	SetHopNotice(reason or "Couldn't join — trying another server", NOTICE_TTL)
 end
 
-local function TeleportToJobId(jobId, labelText)
+function TeleportToJobId(jobId, labelText)
 	if type(jobId) ~= "string" or jobId == "" or tried[jobId] then return false end
 	PrepareForTeleport()
 	hopAttemptedThisServer, hopInFlight, busy = true, true, true
@@ -1144,7 +1144,7 @@ local function TeleportToJobId(jobId, labelText)
 	return true
 end
 
-local function HopToServer(targetName, immediate)
+function HopToServer(targetName, immediate)
 	if not immediate and not Config.AutoHop then return false end
 	if immediate then hopAttemptedThisServer, hopInFlight, busy = false, false, false; hopGeneration = hopGeneration + 1 end
 	if hopInFlight or busy then return false end
@@ -1177,11 +1177,11 @@ end
 TeleportService.TeleportInitFailed:Connect(function(who) if who == LocalPlayer and hopInFlight then SkipFailedJobAndHop("Join blocked — trying another server") end end)
 GuiService.ErrorMessageChanged:Connect(function(msg) if hopInFlight and type(msg) == "string" and msg ~= "" then SkipFailedJobAndHop("Join error — skipping this server") end end)
 
-local function IsAnyIslandTweenActive()
+function IsAnyIslandTweenActive()
 	return Config.TweenToMirage or Config.TweenToPrehistoric or Config.TweenToKitsune or Config.TweenToFrozen
 end
 
-local function IsFarmingActive()
+function IsFarmingActive()
 	return Config.AutoFarmTarget or Config.AutoPirate or IsAnyIslandTweenActive() or Config.AutoYamaHop or Config.AutoTushitaHop or Config.AutoPullLever
 end
 
@@ -1373,7 +1373,7 @@ AttackEngine.Start()
 
 local BoatNav = { lastAngle = 0, dropped = {}, running = false, throttle = 0, steer = 0, override = false, activeLabel = "Mirage Island" }
 
-local function GetOwnedBoats()
+function GetOwnedBoats()
 	local boats = {}
 	local seen = {}
 	local function add(name)
@@ -1395,7 +1395,7 @@ local function GetOwnedBoats()
 	return boats
 end
 
-local function BuySelectedBoat(boatName)
+function BuySelectedBoat(boatName)
 	local wanted = tostring(boatName or Config.SelectedBoat or "Sleigh")
 	if string.lower(wanted):find("marinegu", 1, true) then wanted = "Sleigh" end
 	pcall(function() Core.InvokeCommF("BuyBoat", wanted) end)
@@ -1419,7 +1419,7 @@ function BoatNav.RestoreInput()
 	if orig then pcall(function() local Input = require(ReplicatedStorage.Controllers.BoatController.Input); if Input then Input.sampleAxes = orig end end) end
 end
 
-local function PressSpaceJump()
+function PressSpaceJump()
 	pcall(function()
 		if VirtualInputManager then
 			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
@@ -1436,7 +1436,7 @@ local function PressSpaceJump()
 	end
 end
 
-local function ExitBoatSafely(seat)
+function ExitBoatSafely(seat)
 	BoatNav.override = false; BoatNav.throttle, BoatNav.steer = 0, 0
 	for _ = 1, 6 do
 		local _, hum, hrp = CharNav.GetState()
@@ -1453,7 +1453,7 @@ local function ExitBoatSafely(seat)
 	if hum then pcall(function() hum.Sit = false end) end
 end
 
-local function FindNewestOwnedBoat()
+function FindNewestOwnedBoat()
 	local boatsFolder = workspace:FindFirstChild("Boats")
 	if not boatsFolder then return nil end
 	local _, _, hrp = CharNav.GetState()
@@ -1467,7 +1467,7 @@ local function FindNewestOwnedBoat()
 	return nil
 end
 
-local function FlyBoatTo(goal, maxSec, label)
+function FlyBoatTo(goal, maxSec, label)
 	local deadline = maxSec and (os.clock() + maxSec) or nil
 	while Core.Alive() and IsAnyIslandTweenActive() do
 		if deadline and os.clock() > deadline then return false end
@@ -1487,7 +1487,7 @@ local function FlyBoatTo(goal, maxSec, label)
 	return false
 end
 
-local function CollectRockObstacles(originPos, maxDist)
+function CollectRockObstacles(originPos, maxDist)
 	local rocks = {}
 	local function scanFolder(folder)
 		if not folder then return end
@@ -1512,7 +1512,7 @@ local function CollectRockObstacles(originPos, maxDist)
 	return rocks
 end
 
-local function SteerBoatSmart(boat, cf, goal)
+function SteerBoatSmart(boat, cf, goal)
 	local flatFwd = cf.LookVector * Vector3.new(1, 0, 1)
 	local fwd = flatFwd.Magnitude > 0.01 and flatFwd.Unit or OUT_DIR
 	local flatWant = (goal - cf.Position) * Vector3.new(1, 0, 1)
@@ -1572,7 +1572,7 @@ local function SteerBoatSmart(boat, cf, goal)
 	return math.clamp(-best / 34, -1, 1), bestClear
 end
 
-local function GetActiveIslandGoal()
+function GetActiveIslandGoal()
 	if Config.TweenToMirage then
 		local isl = FindMirageIsland()
 		return isl, isl and isl:GetPivot().Position or nil, "Mirage Island"
@@ -1681,7 +1681,7 @@ end
 
 local trackedBossModels, reportedBossKills = {}, {}
 
-local function NotifyBossKilled(bossName)
+function NotifyBossKilled(bossName)
 	if not Config.WarnWhenKillBoss then return end
 	local clean = tostring(bossName or "Boss")
 	local key = clean .. "|" .. tostring(game.JobId)
@@ -1690,7 +1690,7 @@ local function NotifyBossKilled(bossName)
 	task.spawn(function() Core.SendBossWebhook(clean, lastServerCountCache) end)
 end
 
-local function FindLiveBoss(bossName)
+function FindLiveBoss(bossName)
 	if not bossName or bossName == "" then return nil, false, nil end
 	local enemies = workspace:FindFirstChild("Enemies")
 	local candidates = ApiTargetAliases[bossName] or { bossName }
@@ -1721,7 +1721,7 @@ local function FindLiveBoss(bossName)
 	return nil, false, nil
 end
 
-local function FindNearestCastleRaidMob()
+function FindNearestCastleRaidMob()
 	local char, _, hrp = CharNav.GetState()
 	if not char or not hrp then return nil, nil, nil end
 	local enemies = workspace:FindFirstChild("Enemies")
@@ -1740,7 +1740,7 @@ local function FindNearestCastleRaidMob()
 	return bestModel, bestRoot, bestDist
 end
 
-local function HookBossDeath(model, bossName)
+function HookBossDeath(model, bossName)
 	if not model or trackedBossModels[model] then return end
 	trackedBossModels[model] = true
 	local hum = model:FindFirstChildOfClass("Humanoid")
@@ -1752,7 +1752,7 @@ local function HookBossDeath(model, bossName)
 	end
 end
 
-local function StepFollowTarget(targetModel, targetPart, label, dt)
+function StepFollowTarget(targetModel, targetPart, label, dt)
 	local char, hum, hrp = CharNav.GetState()
 	if not char or not hum or not CharNav.IsAlive(targetPart) then return end
 	local model = targetModel or targetPart:FindFirstAncestorOfClass("Model")
@@ -1800,9 +1800,9 @@ end
 local lastDealerCheck, lastBuyInvoke = 0, 0
 local boughtHakiSession, hakiRunning = {}, false
 
-local function NormalizeColorName(s) return string.lower(tostring(s or "")):gsub("[%s_%-]", "") end
+function NormalizeColorName(s) return string.lower(tostring(s or "")):gsub("[%s_%-]", "") end
 
-local function DealerMatchesTarget(targetColor)
+function DealerMatchesTarget(targetColor)
 	local commF = Core.CommF()
 	if not commF then return false, nil end
 	local ok, res = pcall(function() return table.pack(commF:InvokeServer("ColorsDealer", "1")) end)
@@ -1822,7 +1822,7 @@ local function DealerMatchesTarget(targetColor)
 	return false, table.concat(detected, ", ")
 end
 
-local function StepAutoBuyHaki(dt, forceOnce)
+function StepAutoBuyHaki(dt, forceOnce)
 	if not forceOnce and not Config.AutoBuyHakiColor then return end
 	local colorName = Config.SelectedHakiColor
 	if not IsHakiColorTarget(colorName) then return end
@@ -1848,7 +1848,7 @@ local function StepAutoBuyHaki(dt, forceOnce)
 	end
 end
 
-local function RunAutoBuyHakiLoop()
+function RunAutoBuyHakiLoop()
 	if hakiRunning then return end; hakiRunning = true
 	while Core.Alive() and Config.AutoBuyHakiColor do
 		local deadline = os.clock() + 25
@@ -1863,7 +1863,7 @@ local function RunAutoBuyHakiLoop()
 end
 
 local lastRaidHopAt, raidMissingSince = 0, nil
-local function StepCastleRaid(dt, allowHop)
+function StepCastleRaid(dt, allowHop)
 	local char, hum, hrp = CharNav.GetState()
 	if not char or not hum then return end
 	local bestModel, bestPart = FindNearestCastleRaidMob()
@@ -1899,7 +1899,7 @@ end
 local ELITES = { "Diablo", "Deandre", "Urban" }
 local yamaRunning, tushitaRunning = false, false
 
-local function HopEliteBrowser()
+function HopEliteBrowser()
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
 	if not browser then return end
 	for page = math.random(1, 10), 40 do
@@ -1918,7 +1918,7 @@ local function HopEliteBrowser()
 	end
 end
 
-local function RunAutoYamaLoop()
+function RunAutoYamaLoop()
 	if yamaRunning then return end; yamaRunning = true
 	while Config.AutoYamaHop and Core.Alive() do
 		if HasItemFromRemote("Yama", false) then
@@ -1971,7 +1971,7 @@ local function RunAutoYamaLoop()
 	yamaRunning = false
 end
 
-local function HopToIndraTushita()
+function HopToIndraTushita()
 	local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
 	local raw = Core.HttpGet("https://raw.banana-hub.xyz/api/data/recent?name=" .. HttpService:UrlEncode("rip_indra True Form"))
 	local ok, result = false, nil
@@ -1999,7 +1999,7 @@ local function HopToIndraTushita()
 	end
 end
 
-local function RunAutoTushitaLoop()
+function RunAutoTushitaLoop()
 	if tushitaRunning then return end; tushitaRunning = true
 	while Config.AutoTushitaHop and Core.Alive() do
 		if HasItemFromRemote("Tushita", false) then
@@ -2049,7 +2049,7 @@ local function RunAutoTushitaLoop()
 end
 
 local leverState = { checkedAt = 0, pulled = false, arrivedAt = 0, v3Fired = false, fpDone = false }
-local function StepAutoPullLever(dt)
+function StepAutoPullLever(dt)
 	if not Config.AutoPullLever then return end
 	if not HasItemFromRemote("Mirror Fractal", false) then SetToggleValue("AutoPullLever", false); return end
 	local now = os.clock()
@@ -2081,15 +2081,15 @@ local espFolder = Instance.new("Folder"); espFolder.Name = "TawxmESP"
 pcall(function() espFolder.Parent = Core.GetGuiParent() end)
 local espObjects = {}
 
-local function ClearESP()
+function ClearESP()
 	for k, gui in pairs(espObjects) do if typeof(gui) == "Instance" then pcall(function() gui:Destroy() end) end; espObjects[k] = nil end
 end
 
-local function FormatDistanceMeters(fromPos, toPos)
+function FormatDistanceMeters(fromPos, toPos)
 	return tostring(math.max(0, math.round((toPos - fromPos).Magnitude / STUDS_PER_METER))) .. "m"
 end
 
-local function AttachESP(key, adornee, text, color)
+function AttachESP(key, adornee, text, color)
 	if not CharNav.IsAlive(adornee) then return end
 	local gui = espObjects[key]
 	if not gui or not gui.Parent then
@@ -2111,7 +2111,7 @@ local SEA_EVENT_ISLANDS = {
 	{ Key = "Frozen", Label = "Frozen Dimension", Fn = FindFrozenDimension, Color = Color3.fromRGB(125, 211, 252) },
 }
 
-local function RefreshESP()
+function RefreshESP()
 	if not Config.EspPlayers and not Config.EspBosses and not Config.EspSeaEventIslands then ClearESP(); return end
 	local seen = {}
 	local _, _, myHrp = CharNav.GetState()
@@ -2267,7 +2267,7 @@ local serverAlive = true
 local Window, fallbackFrame = nil, nil
 local statusLabels = {}
 
-local function SafeSetLabel(lbl, text, color)
+function SafeSetLabel(lbl, text, color)
 	if not lbl then return end
 	pcall(function()
 		if type(lbl.SetText) == "function" then lbl:SetText(text, color)
